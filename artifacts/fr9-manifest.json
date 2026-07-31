@@ -1,0 +1,54 @@
+{
+  "allowed_files": [
+    "agent/browser_registry.py",
+    "agent/image_gen_registry.py",
+    "agent/plugin_profile_scope.py",
+    "agent/transcription_registry.py",
+    "agent/tts_registry.py",
+    "agent/video_gen_registry.py",
+    "agent/web_search_registry.py",
+    "hermes_cli/plugins.py",
+    "model_tools.py",
+    "tests/agent/test_plugin_provider_registry_profile_scope.py",
+    "tests/hermes_cli/test_dashboard_auth_plugin_hook.py",
+    "tests/hermes_cli/test_plugin_profile_scope.py",
+    "tests/test_model_tools_profile_scope.py",
+    "tests/tools/test_registry_profile_scope.py",
+    "tests/tui_gateway/test_profile_plugin_isolation.py",
+    "tools/registry.py",
+    "tui_gateway/server.py"
+  ],
+  "incorporation_probe": [
+    "{python}",
+    "{artifact_dir}/fr9/test_fr9_behavior_probe.py",
+    "{repo}"
+  ],
+  "name": "fr9-profile-runtime-isolation",
+  "patch_file": "fr9/fr9-reviewed.patch",
+  "patch_id": "1e45aa00859923434de44114ac20ca41a488f191",
+  "patch_sha256": "d9ea74e6cb290c980156ddecabd141f43499b793926c8815973e7bda145b2b41",
+  "probe_file": "fr9/test_fr9_behavior_probe.py",
+  "probe_sha256": "f8a72451f225a49a9562b9d42b1f99a876a36803786cbd5734ebd4774bee5e58",
+  "retirement_predicate": {
+    "kind": "behavior_probe",
+    "required_result": "incorporated"
+  },
+  "schema": 2,
+  "source_base": "4b60979dc188655eb4fb81abf292890147ec2d4c",
+  "source_commit": "9db4314ae0ef1e56c9f746113026c113f5b8a551",
+  "upstream_pr": "https://github.com/NousResearch/hermes-agent/pull/75648",
+  "verification_commands": [
+    [
+      "{python}",
+      "-m",
+      "pytest",
+      "-q",
+      "tests/agent/test_plugin_provider_registry_profile_scope.py",
+      "tests/hermes_cli/test_dashboard_auth_plugin_hook.py",
+      "tests/hermes_cli/test_plugin_profile_scope.py",
+      "tests/test_model_tools_profile_scope.py",
+      "tests/tools/test_registry_profile_scope.py",
+      "tests/tui_gateway/test_profile_plugin_isolation.py"
+    ]
+  ]
+}

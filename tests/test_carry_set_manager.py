@@ -1,5 +1,5 @@
 from __future__ import annotations
-import hashlib, json, os, shutil, subprocess, sys
+import hashlib, itertools, json, os, shutil, subprocess, sys
 from pathlib import Path
 import pytest
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,9 +63,9 @@ def test_zero_one_two_ordered_carries(tmp_path,count):
 def test_future_third_carry_is_data_only(tmp_path):
   fx=FX(tmp_path,n=3);fx.prepare();out=result(fx.reconcile());assert list(out['carries'])==['c1','c2','c3'];assert int(git(fx.repo,'rev-list','--count','origin/main..HEAD').stdout)==3
 
-@pytest.mark.parametrize('incorporated',[(),(1,),(2,),(1,2)])
+@pytest.mark.parametrize('incorporated',[combo for size in range(4) for combo in itertools.combinations((1,2,3),size)])
 def test_each_carry_incorporates_independently(tmp_path,incorporated):
-  fx=FX(tmp_path);fx.prepare();fx.incorporate(incorporated);fx.stock_reset();out=result(fx.reconcile());assert out['carries']['c1']==('incorporated_upstream' if 1 in incorporated else 'carried');assert out['carries']['c2']==('incorporated_upstream' if 2 in incorporated else 'carried')
+  fx=FX(tmp_path,n=3);fx.prepare();fx.incorporate(incorporated);fx.stock_reset();out=result(fx.reconcile());assert out['carries']=={f'c{i}':('incorporated_upstream' if i in incorporated else 'carried') for i in range(1,4)}
 
 @pytest.mark.parametrize('checkout_incorporated,installed_incorporated,expected',[(False,True,'carried'),(True,False,'incorporated_upstream')])
 def test_absolute_probe_imports_checkout_not_installed_package(tmp_path,checkout_incorporated,installed_incorporated,expected):
@@ -78,13 +78,17 @@ def test_absolute_probe_imports_checkout_not_installed_package(tmp_path,checkout
   manifest=fx.art/'c1.json';member=json.loads(manifest.read_text());member['probe_sha256']=sha(probe);manifest.write_text(json.dumps(member,indent=2,sort_keys=True)+'\n');fx.write_set(fx.names)
   fx.prepare();out=result(fx.reconcile(env={'PYTHONPATH':str(installed)}));assert out['carries']['c1']==expected
 
-@pytest.mark.parametrize('position',[1,2])
+@pytest.mark.parametrize('position',[1,2,3])
 def test_conflict_at_each_position_rolls_back_source_and_dependencies(tmp_path,position):
-  fx=FX(tmp_path);prior=git(fx.repo,'rev-parse','HEAD').stdout.strip();fx.prepare();fx.incorporate(());(fx.seed/f'app/c{position}.txt').write_text('conflict\n');git(fx.seed,'add','-A');git(fx.seed,'commit','-qm','conflict');git(fx.seed,'push','-q','origin','main');git(fx.repo,'fetch','-q','origin','main');fx.stock_reset();(fx.venv/'generation').write_text('new\n');p=fx.reconcile(check=False);assert p.returncode;assert 'conflict' in p.stderr.lower();assert_restored(fx,prior)
+  fx=FX(tmp_path,n=3);prior=git(fx.repo,'rev-parse','HEAD').stdout.strip();fx.prepare();fx.incorporate(());(fx.seed/f'app/c{position}.txt').write_text('conflict\n');git(fx.seed,'add','-A');git(fx.seed,'commit','-qm','conflict');git(fx.seed,'push','-q','origin','main');git(fx.repo,'fetch','-q','origin','main');fx.stock_reset();(fx.venv/'generation').write_text('new\n');p=fx.reconcile(check=False);assert p.returncode;assert 'conflict' in p.stderr.lower();assert_restored(fx,prior)
 
-@pytest.mark.parametrize('position',[1,2])
+@pytest.mark.parametrize('position',[1,2,3])
 def test_verification_failure_at_each_position_rolls_back(tmp_path,position):
-  fx=FX(tmp_path);prior=git(fx.repo,'rev-parse','HEAD').stdout.strip();m=fx.art/f'c{position}.json';v=json.loads(m.read_text());v['verification_commands']=[[sys.executable,'-c','raise SystemExit(7)']];m.write_text(json.dumps(v,indent=2,sort_keys=True)+'\n');fx.write_set(fx.names);fx.prepare();(fx.venv/'generation').write_text('new\n');p=fx.reconcile(check=False);assert p.returncode;assert 'verification_failed' in p.stderr;assert_restored(fx,prior)
+  fx=FX(tmp_path,n=3);prior=git(fx.repo,'rev-parse','HEAD').stdout.strip();m=fx.art/f'c{position}.json';v=json.loads(m.read_text());v['verification_commands']=[[sys.executable,'-c','raise SystemExit(7)']];m.write_text(json.dumps(v,indent=2,sort_keys=True)+'\n');fx.write_set(fx.names);fx.prepare();(fx.venv/'generation').write_text('new\n');p=fx.reconcile(check=False);assert p.returncode;assert 'verification_failed' in p.stderr;assert_restored(fx,prior)
+
+@pytest.mark.parametrize('position',[1,2,3])
+def test_probe_ambiguity_at_each_position_rolls_back(tmp_path,position):
+  fx=FX(tmp_path,n=3);prior=git(fx.repo,'rev-parse','HEAD').stdout.strip();m=fx.art/f'c{position}.json';v=json.loads(m.read_text());v['incorporation_probe']=[sys.executable,'-c','raise SystemExit(2)'];m.write_text(json.dumps(v,indent=2,sort_keys=True)+'\n');fx.write_set(fx.names);fx.prepare();(fx.venv/'generation').write_text('new\n');p=fx.reconcile(check=False);assert p.returncode;assert 'ambiguous' in p.stderr;assert_restored(fx,prior)
 
 @pytest.mark.parametrize('tamper,needle',[('set_checksum','set manifest checksum'),('member_checksum','member manifest checksum'),('patch_checksum','patch checksum'),('patch_id','patch stable identity'),('scope','patch scope'),('order','membership checksum')])
 def test_artifact_tampering_fails_closed(tmp_path,tamper,needle):
@@ -132,6 +136,6 @@ def test_audit_and_reconcile_are_idempotent(tmp_path):
 def test_migration_accepts_exact_existing_first_carry_behind_new_upstream(tmp_path):
   fx=FX(tmp_path);fx.prepare();fx.reconcile();shutil.rmtree(fx.txn);(fx.seed/'app/upstream.txt').write_text('new\n');git(fx.seed,'add','-A');git(fx.seed,'commit','-qm','upstream advance');git(fx.seed,'push','-q','origin','main');git(fx.repo,'fetch','-q','origin','main');p=fx.cmd('prepare');assert result(p)['existing_carries']==['c1','c2']
 
-@pytest.mark.parametrize('active,expected',[(['c2'],{'c1':'retired','c2':'carried'}),(['c1'],{'c1':'carried','c2':'retired'}),([] ,{'c1':'retired','c2':'retired'})])
-def test_independent_retirement_transitions(tmp_path,active,expected):
-  fx=FX(tmp_path,active=active);fx.prepare();out=result(fx.reconcile());assert out['carries']==expected
+@pytest.mark.parametrize('active',[combo for size in range(4) for combo in itertools.combinations(('c1','c2','c3'),size)])
+def test_independent_retirement_transitions(tmp_path,active):
+  fx=FX(tmp_path,n=3,active=list(active));fx.prepare();out=result(fx.reconcile());assert out['carries']=={name:('carried' if name in active else 'retired') for name in fx.names}

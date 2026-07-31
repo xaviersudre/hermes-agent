@@ -6,13 +6,20 @@
       "pytest",
       "-q",
       "tests/gateway/test_kanban_notifier_apiserver_wake.py",
-      "tests/hermes_cli/test_kanban_workflows.py"
+      "tests/hermes_cli/test_kanban_workflows.py",
+      "tests/agent/test_plugin_provider_registry_profile_scope.py",
+      "tests/hermes_cli/test_dashboard_auth_plugin_hook.py",
+      "tests/hermes_cli/test_plugin_profile_scope.py",
+      "tests/test_model_tools_profile_scope.py",
+      "tests/tools/test_registry_profile_scope.py",
+      "tests/tui_gateway/test_profile_plugin_isolation.py"
     ]
   ],
-  "membership_sha256": "b6b416502a72ebec0759fab378ce3f3e3cd1e8e50f97171e5ec083af40f5f72e",
+  "membership_sha256": "666cafd01e66176ee234f8b42e651e8f7ff357ae5bb86eb9bcf167e0bfdd8f80",
   "order": [
     "fr6-origin-notification-routing",
-    "fr7-workflow-skip-cursor-ordering"
+    "fr7-workflow-skip-cursor-ordering",
+    "fr9-profile-runtime-isolation"
   ],
   "registry": [
     {
@@ -24,6 +31,11 @@
       "manifest_file": "fr7-manifest.json",
       "manifest_sha256": "439b14d72723661debf250b8914d0d111c60470d4c100c68c72b60a7f4a7fb4e",
       "name": "fr7-workflow-skip-cursor-ordering"
+    },
+    {
+      "manifest_file": "fr9-manifest.json",
+      "manifest_sha256": "881ab08b776945d6c0c5a8b16586216f4171e9d99ed1ee8106b5c557ec267c90",
+      "name": "fr9-profile-runtime-isolation"
     }
   ],
   "schema": 2

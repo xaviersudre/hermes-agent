@@ -1,27 +1,50 @@
 {
-  "candidate_base": "126ff7071b6b755055879648f4e859b3187d0fac",
+  "candidate_base": "4b60979dc188655eb4fb81abf292890147ec2d4c",
   "candidate_root": "/root/worktrees/hermes-fr12-carry-manager",
   "carry_set_manifest": "artifacts/carry-set.json",
-  "carry_set_manifest_sha256": "3508af659adacff93e7ba377086b009c66271571aa97cd09d1939954808f7778",
-  "composition_head": "4d667eb03e1b93874111112cb1d5445925efc0f8",
+  "carry_set_manifest_sha256": "d24a16bb8d3b5eda0bdf61b6c69cba5d859b2bf61a65f25878a3e66822305d2b",
+  "composition_head": "701252620d4192439c86e50048f2d5c80b8cff87",
   "composition_patch_series": "candidate/fr12-composed.patch-series",
-  "composition_patch_series_sha256": "aba56516ff7760379a79fa0d410549f9314e98823e8e3e617b36a6d9d1cb6b07",
+  "composition_patch_series_sha256": "79ab55045e58dcf61d3527bdb4569940f536808f796080c4a8da3a2a3e42146d",
   "current_base_evidence": {
     "base": "4b60979dc188655eb4fb81abf292890147ec2d4c",
     "carries": {
       "fr6-origin-notification-routing": "carried",
-      "fr7-workflow-skip-cursor-ordering": "carried"
+      "fr7-workflow-skip-cursor-ordering": "carried",
+      "fr9-profile-runtime-isolation": "carried"
     },
+    "existing_carries_before_stock_update": [
+      "fr6-origin-notification-routing"
+    ],
     "independent_qa_pending": true,
+    "local_commit_count": 3,
     "publish_eligible": true,
-    "reconciled_head": "a2fb7e51d42dfeaff5a264ab2fdce8b4c7f49f12"
+    "reconciled_head": "0c459ac0d03e3c56cbd2d5cf437489508f9d21ab",
+    "tree_clean": true
   },
-  "integration_manifest_sha256": "66200bee7e2451ab50cb6754f3b3854c5ec9252ffe758d6a033f11bf5ea3ee18",
+  "integration_manifest_sha256": "0de268f2ad0b0ff8da0800a90f1c5ac2b6fd356c0a0dc3083367ad3fe8476425",
   "live_activation_performed": false,
   "manager_sha256": "0c329b646ede5a5a331da3f58f0db61a570e622b36a9183c1cf429373b22ac18",
   "restart_performed": false,
   "rollback_handle": "Create one timestamped activation backup containing prior HEAD ref, complete venv reflink, updater worker, manager, artifacts, and timer state; see ROLLBACK.md. No production rollback handle exists because activation did not occur.",
   "schema": 1,
+  "source_contributions": {
+    "fr6": {
+      "base": "4a798f4bce29302c9e981c877753e083f80fe533",
+      "head": "d8da4ea335eff3e4474f64904b6a8acdd05a31ff",
+      "pr": "https://github.com/NousResearch/hermes-agent/pull/75040"
+    },
+    "fr7": {
+      "base": "126ff7071b6b755055879648f4e859b3187d0fac",
+      "head": "d4433af5d913ec8ff779af376b072852bb5abf05",
+      "pr": "https://github.com/NousResearch/hermes-agent/pull/75281"
+    },
+    "fr9": {
+      "base": "4b60979dc188655eb4fb81abf292890147ec2d4c",
+      "head": "9db4314ae0ef1e56c9f746113026c113f5b8a551",
+      "pr": "https://github.com/NousResearch/hermes-agent/pull/75648"
+    }
+  },
   "status": "candidate_only",
   "worker_integration_manifest": "integration/manifest.json"
 }
