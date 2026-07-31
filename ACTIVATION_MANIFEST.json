@@ -2,13 +2,23 @@
   "candidate_base": "126ff7071b6b755055879648f4e859b3187d0fac",
   "candidate_root": "/root/worktrees/hermes-fr12-carry-manager",
   "carry_set_manifest": "artifacts/carry-set.json",
-  "carry_set_manifest_sha256": "a9d476f6c1f1973b5f9a6c28e29637804d8bb51451fc45b8a42770ae2620ce84",
+  "carry_set_manifest_sha256": "3508af659adacff93e7ba377086b009c66271571aa97cd09d1939954808f7778",
   "composition_head": "4d667eb03e1b93874111112cb1d5445925efc0f8",
   "composition_patch_series": "candidate/fr12-composed.patch-series",
   "composition_patch_series_sha256": "aba56516ff7760379a79fa0d410549f9314e98823e8e3e617b36a6d9d1cb6b07",
-  "integration_manifest_sha256": "b554b2eabcb87fe698d31498cf1f80d4013aba4cb534e6ba6eaa33e21234690f",
+  "current_base_evidence": {
+    "base": "4b60979dc188655eb4fb81abf292890147ec2d4c",
+    "carries": {
+      "fr6-origin-notification-routing": "carried",
+      "fr7-workflow-skip-cursor-ordering": "carried"
+    },
+    "independent_qa_pending": true,
+    "publish_eligible": true,
+    "reconciled_head": "a2fb7e51d42dfeaff5a264ab2fdce8b4c7f49f12"
+  },
+  "integration_manifest_sha256": "66200bee7e2451ab50cb6754f3b3854c5ec9252ffe758d6a033f11bf5ea3ee18",
   "live_activation_performed": false,
-  "manager_sha256": "748fbabf7a0a542f34ee23cd1b9cef79f06e9a2f9a1d567c0d72e2b9fc298e97",
+  "manager_sha256": "0c329b646ede5a5a331da3f58f0db61a570e622b36a9183c1cf429373b22ac18",
   "restart_performed": false,
   "rollback_handle": "Create one timestamped activation backup containing prior HEAD ref, complete venv reflink, updater worker, manager, artifacts, and timer state; see ROLLBACK.md. No production rollback handle exists because activation did not occur.",
   "schema": 1,

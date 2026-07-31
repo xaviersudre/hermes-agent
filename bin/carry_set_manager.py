@@ -18,8 +18,9 @@ def canonical(value: Any) -> bytes:
     return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode()
 def atomic_json(path: Path,value: Any) -> None:
     path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix(path.suffix+'.tmp');tmp.write_text(json.dumps(value,indent=2,sort_keys=True)+'\n');os.replace(tmp,path)
-def run(argv:list[str],cwd:Path|None=None,check=True,input_bytes:bytes|None=None):
-    p=subprocess.run(argv,cwd=cwd,input=input_bytes,capture_output=True,text=input_bytes is None,env={**os.environ,'LC_ALL':'C','LANG':'C'})
+def run(argv:list[str],cwd:Path|None=None,check=True,input_bytes:bytes|None=None,env:dict[str,str]|None=None):
+    command_env={**os.environ,'LC_ALL':'C','LANG':'C',**(env or {})}
+    p=subprocess.run(argv,cwd=cwd,input=input_bytes,capture_output=True,text=input_bytes is None,env=command_env)
     if check and p.returncode:
         out=p.stderr if isinstance(p.stderr,str) else p.stderr.decode(errors='replace'); out=out or (p.stdout if isinstance(p.stdout,str) else p.stdout.decode(errors='replace'))
         raise ManagerError(f"command failed ({p.returncode}): {' '.join(argv)}: {out.strip().splitlines()[0] if out.strip() else ''}")
@@ -155,7 +156,7 @@ class Manager:
         try:return [x.format(**vals) for x in c]
         except KeyError as e:raise ManagerError(f'unknown command placeholder: {e}')
     def check(self,c,label,absent_ok=False):
-        argv=self.expand(c);p=run(argv,self.repo,check=False);self.txn.mkdir(parents=True,exist_ok=True)
+        argv=self.expand(c);p=run(argv,self.repo,check=False,env={'PYTHONPATH':str(self.repo),'PYTHONNOUSERSITE':'1','PYTHONDONTWRITEBYTECODE':'1'});self.txn.mkdir(parents=True,exist_ok=True)
         with (self.txn/'verification.log').open('a') as f:f.write(f"$ {' '.join(argv)}\n[exit {p.returncode}]\n{p.stdout}{p.stderr}\n")
         if absent_ok:
             if p.returncode==0:return True

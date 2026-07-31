@@ -2,13 +2,33 @@
 """Exit 0 only when FR #7's no-cursor-leap behavior is incorporated.
 Exit 1 only for the known pre-fix behavior; exit 2 for ambiguous setup/runtime errors.
 """
-import os, tempfile, traceback
+import os, sys, tempfile, traceback
 from pathlib import Path
-from hermes_cli import kanban_db as kb
+
+def load_checkout_module():
+    if len(sys.argv) != 2:
+        return None
+    repo = Path(sys.argv[1]).resolve()
+    sys.path.insert(0, str(repo))
+    try:
+        from hermes_cli import kanban_db
+    except Exception:
+        traceback.print_exc()
+        return None
+    try:
+        Path(kanban_db.__file__).resolve().relative_to(repo)
+    except (AttributeError, ValueError):
+        print(f"probe imported hermes_cli outside checkout: {kanban_db.__file__}", file=sys.stderr)
+        return None
+    return kanban_db
+
+kb = load_checkout_module()
 
 def actor(capabilities=("workflow.manage",)):
     return kb.KanbanActorContext(principal_id="probe:orchestrator",profile_name="probe",board_identity="board:probe",tenant="probe",capabilities=frozenset(capabilities),source_kind="orchestrator")
 def main():
+  if kb is None:
+    return 2
   if not hasattr(kb, 'create_workflow') or not hasattr(kb, 'skip_workflow_subscription_event'):
     return 1
   with tempfile.TemporaryDirectory(prefix="fr7-probe-") as td:

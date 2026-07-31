@@ -67,6 +67,17 @@ def test_future_third_carry_is_data_only(tmp_path):
 def test_each_carry_incorporates_independently(tmp_path,incorporated):
   fx=FX(tmp_path);fx.prepare();fx.incorporate(incorporated);fx.stock_reset();out=result(fx.reconcile());assert out['carries']['c1']==('incorporated_upstream' if 1 in incorporated else 'carried');assert out['carries']['c2']==('incorporated_upstream' if 2 in incorporated else 'carried')
 
+@pytest.mark.parametrize('checkout_incorporated,installed_incorporated,expected',[(False,True,'carried'),(True,False,'incorporated_upstream')])
+def test_absolute_probe_imports_checkout_not_installed_package(tmp_path,checkout_incorporated,installed_incorporated,expected):
+  fx=FX(tmp_path,n=1)
+  (fx.repo/'probe_target.py').write_text("from pathlib import Path\ndef incorporated(): return (Path(__file__).parent/'app/c1.txt').is_file()\n")
+  git(fx.repo,'add','probe_target.py');git(fx.repo,'commit','-qm','checkout probe target');git(fx.repo,'push','-q','origin','HEAD:main');git(fx.seed,'fetch','-q','origin','main');git(fx.seed,'reset','-q','--hard','origin/main');fx.base=git(fx.repo,'rev-parse','HEAD').stdout.strip()
+  if checkout_incorporated: fx.incorporate((1,));fx.stock_reset()
+  installed=tmp_path/'installed';installed.mkdir();(installed/'probe_target.py').write_text(f'def incorporated(): return {installed_incorporated!r}\n')
+  probe=fx.art/'c1_probe.py';probe.write_text('from probe_target import incorporated\nraise SystemExit(0 if incorporated() else 1)\n')
+  manifest=fx.art/'c1.json';member=json.loads(manifest.read_text());member['probe_sha256']=sha(probe);manifest.write_text(json.dumps(member,indent=2,sort_keys=True)+'\n');fx.write_set(fx.names)
+  fx.prepare();out=result(fx.reconcile(env={'PYTHONPATH':str(installed)}));assert out['carries']['c1']==expected
+
 @pytest.mark.parametrize('position',[1,2])
 def test_conflict_at_each_position_rolls_back_source_and_dependencies(tmp_path,position):
   fx=FX(tmp_path);prior=git(fx.repo,'rev-parse','HEAD').stdout.strip();fx.prepare();fx.incorporate(());(fx.seed/f'app/c{position}.txt').write_text('conflict\n');git(fx.seed,'add','-A');git(fx.seed,'commit','-qm','conflict');git(fx.seed,'push','-q','origin','main');git(fx.repo,'fetch','-q','origin','main');fx.stock_reset();(fx.venv/'generation').write_text('new\n');p=fx.reconcile(check=False);assert p.returncode;assert 'conflict' in p.stderr.lower();assert_restored(fx,prior)

@@ -9,7 +9,7 @@
       "tests/hermes_cli/test_kanban_workflows.py"
     ]
   ],
-  "membership_sha256": "d86d4cc62e9d10cdd8c2c766381ed23cd5eff13bd774464da220f2af1ba4a26f",
+  "membership_sha256": "b6b416502a72ebec0759fab378ce3f3e3cd1e8e50f97171e5ec083af40f5f72e",
   "order": [
     "fr6-origin-notification-routing",
     "fr7-workflow-skip-cursor-ordering"
@@ -22,7 +22,7 @@
     },
     {
       "manifest_file": "fr7-manifest.json",
-      "manifest_sha256": "b9a02bfff0e3e70535c0016c32eab259bb0d6f5ce9fc581a9551773f83caef03",
+      "manifest_sha256": "439b14d72723661debf250b8914d0d111c60470d4c100c68c72b60a7f4a7fb4e",
       "name": "fr7-workflow-skip-cursor-ordering"
     }
   ],

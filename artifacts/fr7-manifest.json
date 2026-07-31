@@ -14,14 +14,15 @@
   ],
   "incorporation_probe": [
     "{python}",
-    "{artifact_dir}/fr7/test_fr7_behavior_probe.py"
+    "{artifact_dir}/fr7/test_fr7_behavior_probe.py",
+    "{repo}"
   ],
   "name": "fr7-workflow-skip-cursor-ordering",
   "patch_file": "fr7/fr7-reviewed.patch",
   "patch_id": "7e39b68dcd7f3f95911d0cee7df78ebd015ae051",
   "patch_sha256": "6fc2b53197e019ee7bc357f22636e4897023eee3a821b8a3365eb8d8873ba163",
   "probe_file": "fr7/test_fr7_behavior_probe.py",
-  "probe_sha256": "080b1e1e12191ea604f16685950531740af5d3f8bc2cfbd5f221b7d2034af692",
+  "probe_sha256": "b7ae3dcacf7b626bdec1333a95e0dc80c9acd81bc067ace2a5c814a0aa05b32d",
   "retirement_predicate": {
     "kind": "behavior_probe",
     "required_result": "incorporated"
