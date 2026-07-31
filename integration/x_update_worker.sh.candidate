@@ -1,0 +1,710 @@
+#!/usr/bin/env bash
+set -u
+set -o pipefail
+
+HERMES="/root/.local/bin/hermes"
+HERMES_HOME="/root/.hermes"
+WEBUI_BASE="/opt/hermes-webui"
+WEBUI_CURRENT="$WEBUI_BASE/current"
+WEBUI_UPDATER="$WEBUI_BASE/bin/update-to-release"
+WEBUI_REPO="https://github.com/nesquena/hermes-webui.git"
+CUA_DRIVER="/root/.local/bin/cua-driver"
+CUA_PACKAGES="/root/.cua-driver/packages"
+NODE="/usr/bin/node"
+NPM="/usr/bin/npm"
+TD="/usr/local/bin/td"
+TODOIST_PACKAGE="@doist/todoist-cli"
+LOG_DIR="$HERMES_HOME/logs"
+LOG_FILE="$LOG_DIR/x_update.log"
+MSG_FILE="$HERMES_HOME/x_update-message.txt"
+PENDING_FILE="$HERMES_HOME/x_update-reboot-pending.txt"
+STATE_FILE="$HERMES_HOME/x_update-state.json"
+STATE_WRITER="$HERMES_HOME/scripts/x_update_state.py"
+CHANGE_SUMMARIZER="$HERMES_HOME/scripts/x_update_changes.py"
+CARRY_SET_MANAGER="$HERMES_HOME/scripts/carry_set_manager.py"
+CARRY_SET_ARTIFACT_DIR="$HERMES_HOME/patches/carry-set"
+CARRY_SET_MANIFEST_SHA256="a9d476f6c1f1973b5f9a6c28e29637804d8bb51451fc45b8a42770ae2620ce84"
+CARRY_SET_TRANSACTION_DIR="$HERMES_HOME/backups/carry-set/$(date -u '+%Y%m%dT%H%M%SZ')-$$"
+export HERMES_HOME X_UPDATE_STATE_FILE="$STATE_FILE"
+export HOME="/root"
+export PATH="/root/.local/bin:/usr/local/lib/hermes-agent/venv/bin:/usr/local/bin:/usr/bin:/bin"
+export XDG_RUNTIME_DIR="/run/user/0"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/0/bus"
+mkdir -p "$LOG_DIR"
+
+now() { date '+%b %d, %-I:%M %p %Z'; }
+iso_now() { date --iso-8601=seconds; }
+version_line() {
+    /usr/local/lib/hermes-agent/venv/bin/python -c \
+        'from hermes_cli.banner import format_banner_version_label; print(format_banner_version_label())'
+}
+webui_version() {
+    local target
+    target="$(readlink -f "$WEBUI_CURRENT" 2>/dev/null || true)"
+    [ -n "$target" ] && git -C "$target" describe --tags --exact-match 2>/dev/null || printf 'unknown\n'
+}
+cua_version() {
+    "$CUA_DRIVER" --version 2>/dev/null | awk 'NR == 1 {print $2}'
+}
+node_version() { "$NODE" --version 2>/dev/null | sed 's/^v//'; }
+npm_version() { "$NPM" --version 2>/dev/null | sed -n '1p'; }
+td_version() { "$TD" --version 2>/dev/null | sed -n '1p'; }
+summarize_git_range() {
+    python3 "$CHANGE_SUMMARIZER" "$1" "$2" "$3" 2>> "$LOG_FILE" || true
+}
+carry_set_manage() {
+    python3 "$CARRY_SET_MANAGER" "$1" \
+        --repo /usr/local/lib/hermes-agent \
+        --venv /usr/local/lib/hermes-agent/venv \
+        --transaction-dir "$CARRY_SET_TRANSACTION_DIR" \
+        --artifact-dir "$CARRY_SET_ARTIFACT_DIR" \
+        --upstream-ref origin/main \
+        --set-manifest carry-set.json \
+        --set-sha256 "$CARRY_SET_MANIFEST_SHA256"
+}
+carry_set_json_field() {
+    CARRY_SET_JSON="$1" python3 -c 'import json, os, sys
+try:
+    value=json.loads(os.environ["CARRY_SET_JSON"].splitlines()[-1]).get(sys.argv[1])
+    if isinstance(value, dict):
+        print(",".join(f"{k}={v}" for k,v in value.items()))
+    elif value is not None:
+        print(value)
+except Exception:
+    pass' "$2"
+}
+cua_json_field() {
+    local json="$1" field="$2"
+    CUA_JSON="$json" python3 -c 'import json, os, sys
+try:
+    value = json.loads(os.environ["CUA_JSON"]).get(sys.argv[1])
+    if isinstance(value, bool):
+        print("true" if value else "false")
+    elif value is not None:
+        print(value)
+except Exception:
+    pass' "$field"
+}
+latest_webui_version() {
+    git ls-remote --tags --refs "$WEBUI_REPO" 'refs/tags/v*' 2>/dev/null |
+        python3 -c 'import re, sys
+tags = []
+for line in sys.stdin:
+    tag = line.rsplit("/", 1)[-1].strip()
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
+    if match:
+        tags.append((tuple(map(int, match.groups())), tag))
+print(max(tags)[1] if tags else "")'
+}
+log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*" >> "$LOG_FILE"; }
+state() {
+    if ! python3 "$STATE_WRITER" "$@" >> "$LOG_FILE" 2>&1; then
+        log "ERROR: durable state update failed: $*"
+    fi
+}
+bridge_state() {
+    curl -fsS --max-time 5 http://127.0.0.1:3000/health 2>/dev/null | grep -q '"status":"connected"'
+}
+wait_webui_health() {
+    local attempt
+    for attempt in $(seq 1 30); do
+        if curl -fsS --max-time 5 http://127.0.0.1:8787/health >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+stage_webui_report() {
+    # The durable state is consumed by x_update_webui_report.py. Reports are
+    # intentionally not sent through WhatsApp; the bridge remains available
+    # for normal conversations and is still included in health validation.
+    rm -f "$MSG_FILE"
+    log "Update result staged for WebUI-session delivery"
+    return 0
+}
+package_count() {
+    printf '%s\n' "$1" | awk '/^[[:alnum:]_+.-]+\.[[:alnum:]_]+[[:space:]]/ {n++} END {print n+0}'
+}
+security_count() {
+    printf '%s\n' "$1" | awk 'NF && $1 !~ /^Last/ {n++} END {print n+0}'
+}
+
+run_started="$(iso_now)"
+boot_id="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || printf unknown)"
+state --reset \
+    status=running \
+    phase=starting \
+    message="Update worker started" \
+    started_at="$run_started" \
+    boot_id="$boot_id" \
+    report_delivery=pending \
+    reboot_required=false
+
+if [ ! -x "$HERMES" ]; then
+    state status=failed phase=preflight message="Hermes executable was not found" finished_at="$(iso_now)"
+    printf '%s\n' \
+        "*x_update — $(now)*" \
+        "*Status:* ❌ FAILED" "" \
+        "*UPDATE*" \
+        "• *Result:* Hermes executable was not found" "" \
+        "*ACTION*" \
+        "• Repair the Hermes installation" > "$MSG_FILE"
+    stage_webui_report
+    state report_delivery=webui_only
+    exit 1
+fi
+
+before="$(version_line)"
+hermes_before_commit="$(git -C /usr/local/lib/hermes-agent rev-parse HEAD 2>/dev/null || true)"
+hermes_after_commit="$hermes_before_commit"
+hermes_changes=""
+hermes_patch_status="unknown"
+node_before="$(node_version)"
+npm_before="$(npm_version)"
+td_before="$(td_version)"
+[ -n "$node_before" ] || node_before="unknown"
+[ -n "$npm_before" ] || npm_before="unknown"
+[ -n "$td_before" ] || td_before="unknown"
+state phase=os_check before_version="$before" node_before_version="$node_before" npm_before_version="$npm_before" td_before_version="$td_before" message="Checking OS package updates"
+log "Starting OS and Hermes update checks; before=$before"
+
+os_check="$(dnf -q check-update 2>&1)"
+os_check_rc=$?
+security_output="$(dnf -q updateinfo list --updates security 2>&1 || true)"
+os_pending="$(package_count "$os_check")"
+security_pending="$(security_count "$security_output")"
+os_result="No OS updates available"
+os_updated=0
+os_failed=0
+
+if [ "$os_check_rc" -eq 100 ]; then
+    state phase=os_update os_packages_pending="$os_pending" security_advisories_pending="$security_pending" message="Installing OS package updates"
+    log "OS updates available: packages=$os_pending security_advisories=$security_pending"
+    dnf -y upgrade >> "$LOG_FILE" 2>&1
+    os_upgrade_rc=$?
+    if [ "$os_upgrade_rc" -eq 0 ]; then
+        os_updated=1
+        os_result="Installed $os_pending OS package update(s); security advisories before update: $security_pending"
+        log "$os_result"
+    else
+        os_failed=1
+        os_result="OS package update failed"
+        log "ERROR: dnf upgrade failed with exit $os_upgrade_rc"
+    fi
+elif [ "$os_check_rc" -eq 0 ]; then
+    log "No OS updates available"
+else
+    os_failed=1
+    os_result="OS update check failed"
+    log "ERROR: dnf check-update failed with exit $os_check_rc"
+fi
+
+node_after="$(node_version)"
+npm_after="$(npm_version)"
+[ -n "$node_after" ] || node_after="unknown"
+[ -n "$npm_after" ] || npm_after="unknown"
+node_result="RHEL Node.js and npm validation passed"
+node_failed=0
+node_major="${node_after%%.*}"
+if [ ! -x "$NODE" ] || [ ! -x "$NPM" ]; then
+    node_failed=1
+    node_result="System Node.js or npm executable was not found"
+elif ! rpm -q nodejs npm >/dev/null 2>&1 || ! rpm -qf "$NODE" >/dev/null 2>&1; then
+    node_failed=1
+    node_result="Node.js/npm are not fully owned by RHEL RPM packages"
+elif ! [[ "$node_major" =~ ^[0-9]+$ ]] || [ "$node_major" -lt 20 ]; then
+    node_failed=1
+    node_result="Node.js $node_after does not satisfy Hermes requirement >=20"
+fi
+if [ "$node_failed" -eq 1 ]; then
+    log "ERROR: $node_result (node=$node_after npm=$npm_after)"
+else
+    log "$node_result (node=$node_after npm=$npm_after)"
+fi
+state phase=node_validation os_result="$os_result" os_packages_pending="$os_pending" security_advisories_pending="$security_pending" node_before_version="$node_before" node_after_version="$node_after" npm_before_version="$npm_before" npm_after_version="$npm_after" node_result="$node_result" message="Validating RPM-owned Node.js and npm"
+
+state phase=hermes_check os_result="$os_result" os_packages_pending="$os_pending" security_advisories_pending="$security_pending" node_result="$node_result" message="Checking Hermes updates"
+
+hermes_git_lock="/usr/local/lib/hermes-agent/.git/shallow.lock"
+if [ -e "$hermes_git_lock" ]; then
+    lock_age=$(( $(date +%s) - $(stat -c %Y "$hermes_git_lock" 2>/dev/null || date +%s) ))
+    if [ "$lock_age" -ge 120 ] && ! lsof "$hermes_git_lock" 2>/dev/null | grep -q .; then
+        rm -f "$hermes_git_lock"
+        log "Removed orphaned Hermes Git lock after ${lock_age}s: $hermes_git_lock"
+    else
+        log "Hermes Git lock retained (age=${lock_age}s; active or too recent): $hermes_git_lock"
+    fi
+fi
+
+check_output="$("$HERMES" update --check 2>&1)"
+check_rc=$?
+if [ -e "$hermes_git_lock" ] && ! lsof "$hermes_git_lock" 2>/dev/null | grep -q .; then
+    rm -f "$hermes_git_lock"
+    log "Removed orphaned Hermes Git lock left by update check: $hermes_git_lock"
+fi
+hermes_result="No Hermes update available"
+hermes_updated=0
+hermes_failed=0
+after="$before"
+
+if printf '%s\n' "$check_output" | grep -qi 'update available'; then
+    state phase=hermes_update message="Installing Hermes update"
+    log "Hermes update available; starting update"
+    carry_set_prepare_output="$(carry_set_manage prepare 2>> "$LOG_FILE")"
+    carry_set_prepare_rc=$?
+    if [ "$carry_set_prepare_rc" -ne 0 ]; then
+        hermes_failed=1
+        hermes_patch_status="failed"
+        hermes_result="Hermes update blocked by ordered carry set preflight"
+        log "ERROR: ordered carry set preflight failed; stock updater was not started"
+    else
+        log "ordered carry set transaction prepared at $CARRY_SET_TRANSACTION_DIR"
+        "$HERMES" update --yes --backup >> "$LOG_FILE" 2>&1
+        update_rc=$?
+        if [ "$update_rc" -eq 0 ]; then
+            carry_set_reconcile_output="$(carry_set_manage reconcile 2>> "$LOG_FILE")"
+            carry_set_reconcile_rc=$?
+            if [ "$carry_set_reconcile_rc" -eq 0 ]; then
+                carry_set_top_status="$(carry_set_json_field "$carry_set_reconcile_output" status)"
+                hermes_patch_status="$(carry_set_json_field "$carry_set_reconcile_output" carries)"
+                if [ "$carry_set_top_status" = succeeded ]; then
+                    hermes_updated=1
+                    hermes_result="Hermes updated successfully; ordered carry set status: $hermes_patch_status"
+                    log "Hermes update and ordered carry set verification succeeded; status=$hermes_patch_status"
+                    # Restart/install only after the patch manager has run the pinned
+                    # behavior probe, targeted test, relevant notifier/wake suite,
+                    # and final upstream-vs-carry accounting.
+                    "$HERMES" gateway install --force --start-now >> "$LOG_FILE" 2>&1 || true
+                else
+                    hermes_failed=1
+                    hermes_patch_status="failed"
+                    hermes_result="Hermes update blocked by ambiguous ordered carry set reconcile output"
+                    log "ERROR: ordered carry set reconcile returned success without succeeded status; restart suppressed"
+                fi
+            else
+                hermes_failed=1
+                hermes_patch_status="failed"
+                hermes_result="Hermes update rolled back after ordered carry set verification failure"
+                log "ERROR: ordered carry set reconcile failed; manager attempted transactional source/venv rollback"
+            fi
+        else
+            hermes_failed=1
+            hermes_patch_status="failed"
+            hermes_result="Hermes update failed"
+            log "ERROR: Hermes update failed with exit $update_rc; restoring ordered carry set transaction"
+            if ! carry_set_manage rollback >> "$LOG_FILE" 2>&1; then
+                log "ERROR: ordered carry set rollback after stock updater failure also failed; manual recovery required"
+            fi
+        fi
+        after="$(version_line)"
+        hermes_after_commit="$(git -C /usr/local/lib/hermes-agent rev-parse HEAD 2>/dev/null || true)"
+        hermes_changes="$(summarize_git_range /usr/local/lib/hermes-agent "$hermes_before_commit" "$hermes_after_commit")"
+    fi
+elif [ "$check_rc" -eq 0 ]; then
+    carry_set_audit_output="$(carry_set_manage audit 2>> "$LOG_FILE")"
+    carry_set_audit_rc=$?
+    if [ "$carry_set_audit_rc" -eq 0 ]; then
+        carry_set_top_status="$(carry_set_json_field "$carry_set_audit_output" status)"
+        hermes_patch_status="$(carry_set_json_field "$carry_set_audit_output" carries)"
+        if [ "$carry_set_top_status" = clean ]; then
+            hermes_result="No Hermes update available; ordered carry set status: $hermes_patch_status"
+            log "$hermes_result"
+        else
+            hermes_failed=1
+            hermes_patch_status="failed"
+            hermes_result="No Hermes update available, but ordered carry set audit output was ambiguous"
+            log "ERROR: $hermes_result"
+        fi
+    else
+        hermes_failed=1
+        hermes_patch_status="failed"
+        hermes_result="No Hermes update available, but ordered carry set accounting failed"
+        log "ERROR: $hermes_result"
+    fi
+else
+    hermes_failed=1
+    hermes_patch_status="failed"
+    hermes_result="Hermes update check failed"
+    log "ERROR: Hermes update check failed with exit $check_rc"
+fi
+
+webui_before="$(webui_version)"
+webui_after="$webui_before"
+webui_latest=""
+webui_result="No Hermes WebUI update available"
+webui_changes=""
+webui_failed=0
+state phase=webui_check after_version="$after" hermes_result="$hermes_result" hermes_patch_status="$hermes_patch_status" webui_before_version="$webui_before" message="Checking Hermes WebUI updates"
+
+if [ ! -x "$WEBUI_UPDATER" ] || [ "$webui_before" = unknown ]; then
+    webui_failed=1
+    webui_result="Hermes WebUI installation or updater was not found"
+    log "ERROR: $webui_result"
+else
+    webui_latest="$(latest_webui_version)"
+    if [ -z "$webui_latest" ]; then
+        webui_failed=1
+        webui_result="Hermes WebUI update check failed"
+        log "ERROR: unable to resolve latest Hermes WebUI release"
+    elif [ "$webui_before" = "$webui_latest" ]; then
+        if [ "$hermes_updated" -eq 1 ]; then
+            log "Hermes core changed; restarting current Hermes WebUI to load the updated runtime"
+            systemctl --user restart hermes-webui.service >> "$LOG_FILE" 2>&1
+            webui_restart_rc=$?
+            if [ "$webui_restart_rc" -ne 0 ] || ! wait_webui_health; then
+                webui_failed=1
+                webui_result="Hermes WebUI restart after Hermes update failed"
+                log "ERROR: $webui_result"
+            else
+                webui_result="No WebUI release update available; restarted successfully for updated Hermes core"
+                log "$webui_result"
+            fi
+        else
+            log "No Hermes WebUI update available; current=$webui_before"
+        fi
+    else
+        state phase=webui_update webui_latest_version="$webui_latest" message="Installing Hermes WebUI update"
+        log "Hermes WebUI update available: $webui_before -> $webui_latest"
+        "$WEBUI_UPDATER" "$webui_latest" >> "$LOG_FILE" 2>&1
+        webui_update_rc=$?
+        webui_after="$(webui_version)"
+        webui_changes="$(summarize_git_range "$WEBUI_CURRENT" "$webui_before" "$webui_after")"
+        if [ "$webui_update_rc" -eq 0 ] && [ "$webui_after" = "$webui_latest" ] && curl -fsS --max-time 10 http://127.0.0.1:8787/health >/dev/null 2>&1; then
+            webui_result="Hermes WebUI updated successfully"
+            log "Hermes WebUI update succeeded; after=$webui_after"
+        else
+            webui_failed=1
+            webui_result="Hermes WebUI update failed"
+            log "ERROR: Hermes WebUI update failed with exit $webui_update_rc; active=$webui_after expected=$webui_latest"
+        fi
+    fi
+fi
+
+cua_before="unknown"
+cua_after="unknown"
+cua_latest="unknown"
+cua_result="cua-driver update check not run"
+cua_failed=0
+state phase=cua_check after_version="$after" hermes_result="$hermes_result" webui_before_version="$webui_before" webui_after_version="$webui_after" webui_result="$webui_result" message="Checking cua-driver updates"
+
+if [ ! -x "$CUA_DRIVER" ]; then
+    cua_failed=1
+    cua_result="cua-driver executable was not found"
+    log "ERROR: $cua_result"
+else
+    cua_before="$(cua_version)"
+    [ -n "$cua_before" ] || cua_before="unknown"
+    cua_check="$("$CUA_DRIVER" check-update --json --no-cache 2>>"$LOG_FILE")"
+    cua_check_rc=$?
+    cua_latest="$(cua_json_field "$cua_check" latest_version)"
+    cua_available="$(cua_json_field "$cua_check" update_available)"
+    cua_check_error="$(cua_json_field "$cua_check" error)"
+    [ -n "$cua_latest" ] || cua_latest="unknown"
+
+    if [ "$cua_check_rc" -ne 0 ] || [ -n "$cua_check_error" ]; then
+        cua_failed=1
+        cua_result="cua-driver update check failed"
+        log "ERROR: $cua_result (exit=$cua_check_rc error=${cua_check_error:-none})"
+    elif [ "$cua_available" = true ]; then
+        cua_old_target="$(readlink -f "$CUA_PACKAGES/current" 2>/dev/null || true)"
+        state phase=cua_update cua_before_version="$cua_before" cua_latest_version="$cua_latest" message="Installing cua-driver update"
+        log "cua-driver update available: $cua_before -> $cua_latest"
+        "$CUA_DRIVER" update --apply >> "$LOG_FILE" 2>&1
+        cua_update_rc=$?
+        cua_after="$(cua_version)"
+        [ -n "$cua_after" ] || cua_after="unknown"
+
+        cua_doctor_ok=false
+        if [ "$cua_after" = "$cua_latest" ]; then
+            cua_doctor_json="$("$CUA_DRIVER" doctor --json 2>>"$LOG_FILE")"
+            cua_doctor_ok="$(cua_json_field "$cua_doctor_json" ok)"
+        fi
+
+        if [ "$cua_after" = "$cua_latest" ] && [ "$cua_doctor_ok" = true ]; then
+            cua_result="cua-driver updated successfully"
+            if [ "$cua_update_rc" -eq 0 ]; then
+                log "$cua_result; after=$cua_after"
+            else
+                log "$cua_result; after=$cua_after (installer exited $cua_update_rc after swapping/terminating the old driver)"
+            fi
+        else
+            cua_failed=1
+            cua_result="cua-driver update failed verification"
+            log "ERROR: $cua_result (exit=$cua_update_rc active=$cua_after expected=$cua_latest doctor_ok=$cua_doctor_ok)"
+            if [ -n "$cua_old_target" ] && [ -x "$cua_old_target/cua-driver" ]; then
+                ln -sfn "$cua_old_target" "$CUA_PACKAGES/current"
+                cua_after="$(cua_version)"
+                log "Rolled cua-driver back to $cua_after"
+            fi
+        fi
+    elif [ "$cua_available" = false ]; then
+        cua_after="$cua_before"
+        cua_result="No cua-driver update available"
+        log "$cua_result; current=$cua_before"
+    else
+        cua_failed=1
+        cua_after="$cua_before"
+        cua_result="cua-driver update check returned an invalid response"
+        log "ERROR: $cua_result"
+    fi
+fi
+
+td_after="$td_before"
+td_latest="unknown"
+td_result="Todoist CLI update check not run"
+td_failed=0
+state phase=todoist_check td_before_version="$td_before" message="Checking Todoist CLI updates"
+
+if [ ! -x "$TD" ] || [ ! -x "$NPM" ]; then
+    td_failed=1
+    td_result="Todoist CLI or npm executable was not found"
+    log "ERROR: $td_result"
+else
+    td_latest="$("$NPM" view "$TODOIST_PACKAGE@latest" version 2>>"$LOG_FILE" | sed -n '1p')"
+    if [ -z "$td_latest" ]; then
+        td_latest="unknown"
+        td_failed=1
+        td_result="Todoist CLI update check failed"
+        log "ERROR: $td_result"
+    elif [ "$td_before" = "$td_latest" ]; then
+        if "$TD" --help >/dev/null 2>>"$LOG_FILE"; then
+            td_after="$td_before"
+            td_result="No Todoist CLI update available; executable smoke test passed"
+            log "$td_result; current=$td_before"
+        else
+            td_failed=1
+            td_result="Todoist CLI executable smoke test failed"
+            log "ERROR: $td_result"
+        fi
+    else
+        if NPM_CONFIG_ENGINE_STRICT=true "$NPM" install -g --dry-run "$TODOIST_PACKAGE@$td_latest" >>"$LOG_FILE" 2>&1; then
+            td_backup_dir="$HERMES_HOME/backups/todoist-cli"
+            mkdir -p "$td_backup_dir"
+            td_backup_tar="$("$NPM" pack "/usr/local/lib/node_modules/$TODOIST_PACKAGE" --pack-destination "$td_backup_dir" 2>>"$LOG_FILE" | tail -n 1)"
+            if [ -n "$td_backup_tar" ] && [ -s "$td_backup_dir/$td_backup_tar" ]; then
+                state phase=todoist_update td_latest_version="$td_latest" message="Installing Todoist CLI update"
+                log "Todoist CLI update available: $td_before -> $td_latest"
+                NPM_CONFIG_ENGINE_STRICT=true "$NPM" install -g "$TODOIST_PACKAGE@$td_latest" >>"$LOG_FILE" 2>&1
+                td_update_rc=$?
+                td_after="$(td_version)"
+                [ -n "$td_after" ] || td_after="unknown"
+                if [ "$td_update_rc" -eq 0 ] && [ "$td_after" = "$td_latest" ] && "$TD" --help >/dev/null 2>>"$LOG_FILE"; then
+                    td_result="Todoist CLI updated successfully; executable smoke test passed"
+                    log "$td_result; after=$td_after"
+                else
+                    td_failed=1
+                    td_result="Todoist CLI update failed verification"
+                    log "ERROR: $td_result (exit=$td_update_rc active=$td_after expected=$td_latest)"
+                    "$NPM" install -g "$td_backup_dir/$td_backup_tar" >>"$LOG_FILE" 2>&1
+                    td_after="$(td_version)"
+                    log "Rolled Todoist CLI back to $td_after"
+                fi
+            else
+                td_failed=1
+                td_result="Todoist CLI backup failed; update was not attempted"
+                log "ERROR: $td_result"
+            fi
+        else
+            td_after="$td_before"
+            td_result="Todoist CLI $td_latest deferred because its Node/npm engine requirements are incompatible"
+            log "$td_result"
+        fi
+    fi
+fi
+
+state phase=finalizing after_version="$after" hermes_result="$hermes_result" hermes_patch_status="$hermes_patch_status" hermes_changes="$hermes_changes" webui_before_version="$webui_before" webui_after_version="$webui_after" webui_latest_version="${webui_latest:-unknown}" webui_result="$webui_result" webui_changes="$webui_changes" cua_before_version="$cua_before" cua_after_version="$cua_after" cua_latest_version="$cua_latest" cua_result="$cua_result" node_before_version="$node_before" node_after_version="$node_after" npm_before_version="$npm_before" npm_after_version="$npm_after" node_result="$node_result" td_before_version="$td_before" td_after_version="$td_after" td_latest_version="$td_latest" td_result="$td_result" message="Finalizing update run"
+
+maintenance_failed=0
+if [ "$os_failed" -eq 1 ] || [ "$node_failed" -eq 1 ] || [ "$hermes_failed" -eq 1 ] || [ "$webui_failed" -eq 1 ] || [ "$cua_failed" -eq 1 ] || [ "$td_failed" -eq 1 ]; then
+    maintenance_failed=1
+fi
+
+if [ "$os_updated" -eq 1 ]; then
+    printf '%s\n' "$before" "$after" "$os_result" "$hermes_result" "$boot_id" "$(now)" "$webui_before" "$webui_after" "$webui_result" "$cua_before" "$cua_after" "$cua_result" "$node_before" "$node_after" "$npm_before" "$npm_after" "$node_result" "$td_before" "$td_after" "$td_result" "$maintenance_failed" "$hermes_changes" "$webui_changes" > "$PENDING_FILE"
+    chmod 600 "$PENDING_FILE"
+    state \
+        status=reboot_pending \
+        phase=rebooting \
+        message="OS updates installed; host reboot requested" \
+        before_version="$before" \
+        after_version="$after" \
+        os_result="$os_result" \
+        hermes_result="$hermes_result" \
+        hermes_patch_status="$hermes_patch_status" \
+        hermes_changes="$hermes_changes" \
+        webui_before_version="$webui_before" \
+        webui_after_version="$webui_after" \
+        webui_result="$webui_result" \
+        webui_changes="$webui_changes" \
+        cua_before_version="$cua_before" \
+        cua_after_version="$cua_after" \
+        cua_result="$cua_result" \
+        node_before_version="$node_before" \
+        node_after_version="$node_after" \
+        npm_before_version="$npm_before" \
+        npm_after_version="$npm_after" \
+        node_result="$node_result" \
+        td_before_version="$td_before" \
+        td_after_version="$td_after" \
+        td_result="$td_result" \
+        reboot_required=true
+
+    hermes_changes_line=""
+    webui_changes_line=""
+    [ -n "$hermes_changes" ] && hermes_changes_line="• *Changes:* $hermes_changes"
+    [ -n "$webui_changes" ] && webui_changes_line="• *Changes:* $webui_changes"
+    printf '%s\n' \
+        "*x_update — $(now)*" \
+        "*Status:* ⚠️ REBOOTING" "" \
+        "*OS UPDATE*" \
+        "• *Packages:* \`$os_pending\` installed" \
+        "• *Security advisories:* \`$security_pending\` before update" \
+        "• *Result:* OS updates installed successfully" "" \
+        "*NODE.JS / NPM*" \
+        "• *Node:* \`$node_before\` → \`$node_after\`" \
+        "• *npm:* \`$npm_before\` → \`$npm_after\`" \
+        "• *Result:* $node_result" "" \
+        "*TODOIST CLI*" \
+        "• *Before:* \`$td_before\`" \
+        "• *After:* \`$td_after\`" \
+        "• *Result:* $td_result" "" \
+        "*HERMES UPDATE*" \
+        "• *Before:* \`$before\`" \
+        "• *After:* \`$after\`" \
+        "• *Result:* $hermes_result" \
+        "• *Ordered carry set:* \`$hermes_patch_status\`" \
+        "$hermes_changes_line" "" \
+        "*HERMES WEBUI UPDATE*" \
+        "• *Before:* \`$webui_before\`" \
+        "• *After:* \`$webui_after\`" \
+        "• *Result:* $webui_result" \
+        "$webui_changes_line" "" \
+        "*COMPUTER USE DRIVER*" \
+        "• *Before:* \`$cua_before\`" \
+        "• *After:* \`$cua_after\`" \
+        "• *Result:* $cua_result" "" \
+        "*RESTART*" \
+        "• Host reboot is starting; x_update will send a final recovery report after startup" "" \
+        "*ACTION*" \
+        "• Waiting for reboot and service recovery" > "$MSG_FILE"
+    stage_webui_report
+    state report_delivery=webui_only
+    log "Rebooting host after OS package updates; final report will be posted to the corresponding WebUI session after recovery"
+    if systemctl reboot; then
+        exit 0
+    fi
+    state status=failed phase=reboot_request message="OS updates installed, but the reboot request failed" finished_at="$(iso_now)"
+    log "ERROR: systemctl reboot failed"
+    exit 1
+fi
+
+gateway_failed=0
+if bridge_state; then
+    gateway_pid="$(systemctl --user show hermes-gateway.service -p MainPID --value 2>/dev/null || printf 0)"
+    bridge_pid="$(pgrep -P "$gateway_pid" -f 'whatsapp-bridge/bridge[.]js' 2>/dev/null | head -n 1 || true)"
+    bridge_node="$(readlink -f "/proc/$bridge_pid/exe" 2>/dev/null || true)"
+    if [ "$bridge_node" = "$NODE" ]; then
+        gateway_service_line="• *Gateway/WhatsApp:* running and connected on RPM Node.js"
+    else
+        gateway_failed=1
+        gateway_service_line="• *Gateway/WhatsApp:* connected, but live Node runtime is not \`$NODE\`"
+    fi
+else
+    gateway_failed=1
+    gateway_service_line="• *Gateway/WhatsApp:* connection not confirmed"
+fi
+if systemctl --user is-active --quiet hermes-webui.service && wait_webui_health; then
+    webui_service_line="• *Hermes WebUI:* running and healthy on \`$webui_after\`"
+else
+    webui_service_line="• *Hermes WebUI:* service health not confirmed"
+    webui_failed=1
+    webui_result="$webui_result; post-update service health not confirmed"
+fi
+
+if [ "$os_failed" -eq 1 ] || [ "$node_failed" -eq 1 ] || [ "$hermes_failed" -eq 1 ] || [ "$webui_failed" -eq 1 ] || [ "$cua_failed" -eq 1 ] || [ "$td_failed" -eq 1 ] || [ "$gateway_failed" -eq 1 ]; then
+    status_line="*Status:* ❌ UPDATE FAILED"
+    action_lines=("• Review \`$LOG_FILE\`")
+    final_status=failed
+    final_message="One or more update operations failed"
+    final_rc=1
+else
+    status_line="*Status:* ✅ CURRENT"
+    action_lines=("• ✅ None")
+    final_status=success
+    final_message="OS, RHEL Node.js/npm, Todoist CLI, Hermes, Hermes WebUI, and cua-driver update checks completed successfully"
+    final_rc=0
+fi
+state \
+    status="$final_status" \
+    phase=complete \
+    message="$final_message" \
+    before_version="$before" \
+    after_version="$after" \
+    os_result="$os_result" \
+    hermes_result="$hermes_result" \
+    hermes_patch_status="$hermes_patch_status" \
+    hermes_changes="$hermes_changes" \
+    webui_before_version="$webui_before" \
+    webui_after_version="$webui_after" \
+    webui_result="$webui_result" \
+    webui_changes="$webui_changes" \
+    cua_before_version="$cua_before" \
+    cua_after_version="$cua_after" \
+    cua_result="$cua_result" \
+    node_before_version="$node_before" \
+    node_after_version="$node_after" \
+    npm_before_version="$npm_before" \
+    npm_after_version="$npm_after" \
+    node_result="$node_result" \
+    td_before_version="$td_before" \
+    td_after_version="$td_after" \
+    td_latest_version="$td_latest" \
+    td_result="$td_result" \
+    reboot_required=false \
+    finished_at="$(iso_now)"
+
+hermes_changes_line=""
+webui_changes_line=""
+[ -n "$hermes_changes" ] && hermes_changes_line="• *Changes:* $hermes_changes"
+[ -n "$webui_changes" ] && webui_changes_line="• *Changes:* $webui_changes"
+printf '%s\n' \
+    "*x_update — $(now)*" \
+    "$status_line" "" \
+    "*OS UPDATE*" \
+    "• *Packages pending:* \`$os_pending\`" \
+    "• *Security advisories:* \`$security_pending\`" \
+    "• *Result:* $os_result" \
+    "• *Reboot:* Not required; no OS packages were installed" "" \
+    "*NODE.JS / NPM*" \
+    "• *Node:* \`$node_before\` → \`$node_after\`" \
+    "• *npm:* \`$npm_before\` → \`$npm_after\`" \
+    "• *Result:* $node_result" "" \
+    "*TODOIST CLI*" \
+    "• *Before:* \`$td_before\`" \
+    "• *After:* \`$td_after\`" \
+    "• *Latest:* \`$td_latest\`" \
+    "• *Result:* $td_result" "" \
+    "*HERMES UPDATE*" \
+    "• *Before:* \`$before\`" \
+    "• *After:* \`$after\`" \
+    "• *Result:* $hermes_result" \
+    "• *Ordered carry set:* \`$hermes_patch_status\`" \
+    "$hermes_changes_line" "" \
+    "*HERMES WEBUI UPDATE*" \
+    "• *Before:* \`$webui_before\`" \
+    "• *After:* \`$webui_after\`" \
+    "• *Result:* $webui_result" \
+    "$webui_changes_line" "" \
+    "*COMPUTER USE DRIVER*" \
+    "• *Before:* \`$cua_before\`" \
+    "• *After:* \`$cua_after\`" \
+    "• *Result:* $cua_result" "" \
+    "*SERVICES*" \
+    "$gateway_service_line" \
+    "$webui_service_line" "" \
+    "*ACTION*" > "$MSG_FILE"
+printf '%s\n' "${action_lines[@]}" >> "$MSG_FILE"
+stage_webui_report
+state report_delivery=webui_only
+exit "$final_rc"

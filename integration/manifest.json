@@ -1,0 +1,11 @@
+{
+  "baseline_sha256": "107905496c5e74ee9b71348ed56b57547a4bd63dbda87bad5b2c93d0f1af817f",
+  "candidate_only": true,
+  "candidate_sha256": "a494c5f0625ba9f3ae1d38fdf7827d9058c737e267ac6fbb81337a990bfcc11b",
+  "manager_sha256": "748fbabf7a0a542f34ee23cd1b9cef79f06e9a2f9a1d567c0d72e2b9fc298e97",
+  "patch_sha256": "eddae41003938f092668efbcb9c9f283736c2f3d3851ae4469c758634838bc3a",
+  "restart_executed": false,
+  "schema": 2,
+  "set_manifest_sha256": "a9d476f6c1f1973b5f9a6c28e29637804d8bb51451fc45b8a42770ae2620ce84",
+  "target": "/root/.hermes/scripts/x_update_worker.sh"
+}

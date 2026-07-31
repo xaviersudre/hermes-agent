@@ -1,0 +1,17 @@
+{
+  "candidate_base": "126ff7071b6b755055879648f4e859b3187d0fac",
+  "candidate_root": "/root/worktrees/hermes-fr12-carry-manager",
+  "carry_set_manifest": "artifacts/carry-set.json",
+  "carry_set_manifest_sha256": "a9d476f6c1f1973b5f9a6c28e29637804d8bb51451fc45b8a42770ae2620ce84",
+  "composition_head": "4d667eb03e1b93874111112cb1d5445925efc0f8",
+  "composition_patch_series": "candidate/fr12-composed.patch-series",
+  "composition_patch_series_sha256": "aba56516ff7760379a79fa0d410549f9314e98823e8e3e617b36a6d9d1cb6b07",
+  "integration_manifest_sha256": "b554b2eabcb87fe698d31498cf1f80d4013aba4cb534e6ba6eaa33e21234690f",
+  "live_activation_performed": false,
+  "manager_sha256": "748fbabf7a0a542f34ee23cd1b9cef79f06e9a2f9a1d567c0d72e2b9fc298e97",
+  "restart_performed": false,
+  "rollback_handle": "Create one timestamped activation backup containing prior HEAD ref, complete venv reflink, updater worker, manager, artifacts, and timer state; see ROLLBACK.md. No production rollback handle exists because activation did not occur.",
+  "schema": 1,
+  "status": "candidate_only",
+  "worker_integration_manifest": "integration/manifest.json"
+}

@@ -1,0 +1,30 @@
+{
+  "combined_verification_commands": [
+    [
+      "{python}",
+      "-m",
+      "pytest",
+      "-q",
+      "tests/gateway/test_kanban_notifier_apiserver_wake.py",
+      "tests/hermes_cli/test_kanban_workflows.py"
+    ]
+  ],
+  "membership_sha256": "d86d4cc62e9d10cdd8c2c766381ed23cd5eff13bd774464da220f2af1ba4a26f",
+  "order": [
+    "fr6-origin-notification-routing",
+    "fr7-workflow-skip-cursor-ordering"
+  ],
+  "registry": [
+    {
+      "manifest_file": "fr6-manifest.json",
+      "manifest_sha256": "6c33799b0450401d34748a9783206e947e0f8b345c4f0a27c300a5e438ce07da",
+      "name": "fr6-origin-notification-routing"
+    },
+    {
+      "manifest_file": "fr7-manifest.json",
+      "manifest_sha256": "b9a02bfff0e3e70535c0016c32eab259bb0d6f5ce9fc581a9551773f83caef03",
+      "name": "fr7-workflow-skip-cursor-ordering"
+    }
+  ],
+  "schema": 2
+}

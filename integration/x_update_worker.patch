@@ -1,0 +1,178 @@
+--- a/x_update_worker.sh
++++ b/x_update_worker.sh
+@@ -21,11 +21,10 @@
+ STATE_FILE="$HERMES_HOME/x_update-state.json"
+ STATE_WRITER="$HERMES_HOME/scripts/x_update_state.py"
+ CHANGE_SUMMARIZER="$HERMES_HOME/scripts/x_update_changes.py"
+-FR6_MANAGER="$HERMES_HOME/scripts/fr6_patch_manager.py"
+-FR6_ARTIFACT_DIR="$HERMES_HOME/patches/fr6"
+-FR6_MANIFEST_SHA256="587ec6256ca79d089533cf11801c2dcddfdac67860d0e8b62b2d305b07ad4a33"
+-FR6_SOURCE_COMMIT="d8da4ea335eff3e4474f64904b6a8acdd05a31ff"
+-FR6_TRANSACTION_DIR="$HERMES_HOME/backups/fr6/$(date -u '+%Y%m%dT%H%M%SZ')-$$"
++CARRY_SET_MANAGER="$HERMES_HOME/scripts/carry_set_manager.py"
++CARRY_SET_ARTIFACT_DIR="$HERMES_HOME/patches/carry-set"
++CARRY_SET_MANIFEST_SHA256="a9d476f6c1f1973b5f9a6c28e29637804d8bb51451fc45b8a42770ae2620ce84"
++CARRY_SET_TRANSACTION_DIR="$HERMES_HOME/backups/carry-set/$(date -u '+%Y%m%dT%H%M%SZ')-$$"
+ export HERMES_HOME X_UPDATE_STATE_FILE="$STATE_FILE"
+ export HOME="/root"
+ export PATH="/root/.local/bin:/usr/local/lib/hermes-agent/venv/bin:/usr/local/bin:/usr/bin:/bin"
+@@ -53,22 +52,26 @@
+ summarize_git_range() {
+     python3 "$CHANGE_SUMMARIZER" "$1" "$2" "$3" 2>> "$LOG_FILE" || true
+ }
+-fr6_manage() {
+-    python3 "$FR6_MANAGER" "$1" \
++carry_set_manage() {
++    python3 "$CARRY_SET_MANAGER" "$1" \
+         --repo /usr/local/lib/hermes-agent \
+         --venv /usr/local/lib/hermes-agent/venv \
+-        --transaction-dir "$FR6_TRANSACTION_DIR" \
+-        --artifact-dir "$FR6_ARTIFACT_DIR" \
++        --transaction-dir "$CARRY_SET_TRANSACTION_DIR" \
++        --artifact-dir "$CARRY_SET_ARTIFACT_DIR" \
+         --upstream-ref origin/main \
+-        --manifest-sha256 "$FR6_MANIFEST_SHA256" \
+-        --expected-source-commit "$FR6_SOURCE_COMMIT"
+-}
+-fr6_json_status() {
+-    FR6_JSON="$1" python3 -c 'import json, os
++        --set-manifest carry-set.json \
++        --set-sha256 "$CARRY_SET_MANIFEST_SHA256"
++}
++carry_set_json_field() {
++    CARRY_SET_JSON="$1" python3 -c 'import json, os, sys
+ try:
+-    print(json.loads(os.environ["FR6_JSON"].splitlines()[-1])["status"])
++    value=json.loads(os.environ["CARRY_SET_JSON"].splitlines()[-1]).get(sys.argv[1])
++    if isinstance(value, dict):
++        print(",".join(f"{k}={v}" for k,v in value.items()))
++    elif value is not None:
++        print(value)
+ except Exception:
+-    pass'
++    pass' "$2"
+ }
+ cua_json_field() {
+     local json="$1" field="$2"
+@@ -248,26 +251,27 @@
+ if printf '%s\n' "$check_output" | grep -qi 'update available'; then
+     state phase=hermes_update message="Installing Hermes update"
+     log "Hermes update available; starting update"
+-    fr6_prepare_output="$(fr6_manage prepare 2>> "$LOG_FILE")"
+-    fr6_prepare_rc=$?
+-    if [ "$fr6_prepare_rc" -ne 0 ]; then
++    carry_set_prepare_output="$(carry_set_manage prepare 2>> "$LOG_FILE")"
++    carry_set_prepare_rc=$?
++    if [ "$carry_set_prepare_rc" -ne 0 ]; then
+         hermes_failed=1
+         hermes_patch_status="failed"
+-        hermes_result="Hermes update blocked by FR #6 preflight"
+-        log "ERROR: FR #6 preflight failed; stock updater was not started"
++        hermes_result="Hermes update blocked by ordered carry set preflight"
++        log "ERROR: ordered carry set preflight failed; stock updater was not started"
+     else
+-        log "FR #6 transaction prepared at $FR6_TRANSACTION_DIR"
++        log "ordered carry set transaction prepared at $CARRY_SET_TRANSACTION_DIR"
+         "$HERMES" update --yes --backup >> "$LOG_FILE" 2>&1
+         update_rc=$?
+         if [ "$update_rc" -eq 0 ]; then
+-            fr6_reconcile_output="$(fr6_manage reconcile 2>> "$LOG_FILE")"
+-            fr6_reconcile_rc=$?
+-            if [ "$fr6_reconcile_rc" -eq 0 ]; then
+-                hermes_patch_status="$(fr6_json_status "$fr6_reconcile_output")"
+-                if [ "$hermes_patch_status" = carried ] || [ "$hermes_patch_status" = incorporated ]; then
++            carry_set_reconcile_output="$(carry_set_manage reconcile 2>> "$LOG_FILE")"
++            carry_set_reconcile_rc=$?
++            if [ "$carry_set_reconcile_rc" -eq 0 ]; then
++                carry_set_top_status="$(carry_set_json_field "$carry_set_reconcile_output" status)"
++                hermes_patch_status="$(carry_set_json_field "$carry_set_reconcile_output" carries)"
++                if [ "$carry_set_top_status" = succeeded ]; then
+                     hermes_updated=1
+-                    hermes_result="Hermes updated successfully; FR #6 status: $hermes_patch_status"
+-                    log "Hermes update and FR #6 verification succeeded; status=$hermes_patch_status"
++                    hermes_result="Hermes updated successfully; ordered carry set status: $hermes_patch_status"
++                    log "Hermes update and ordered carry set verification succeeded; status=$hermes_patch_status"
+                     # Restart/install only after the patch manager has run the pinned
+                     # behavior probe, targeted test, relevant notifier/wake suite,
+                     # and final upstream-vs-carry accounting.
+@@ -275,22 +279,22 @@
+                 else
+                     hermes_failed=1
+                     hermes_patch_status="failed"
+-                    hermes_result="Hermes update blocked by ambiguous FR #6 reconcile output"
+-                    log "ERROR: FR #6 reconcile returned success without carried/incorporated status; restart suppressed"
++                    hermes_result="Hermes update blocked by ambiguous ordered carry set reconcile output"
++                    log "ERROR: ordered carry set reconcile returned success without succeeded status; restart suppressed"
+                 fi
+             else
+                 hermes_failed=1
+                 hermes_patch_status="failed"
+-                hermes_result="Hermes update rolled back after FR #6 verification failure"
+-                log "ERROR: FR #6 reconcile failed; manager attempted transactional source/venv rollback"
++                hermes_result="Hermes update rolled back after ordered carry set verification failure"
++                log "ERROR: ordered carry set reconcile failed; manager attempted transactional source/venv rollback"
+             fi
+         else
+             hermes_failed=1
+             hermes_patch_status="failed"
+             hermes_result="Hermes update failed"
+-            log "ERROR: Hermes update failed with exit $update_rc; restoring FR #6 transaction"
+-            if ! fr6_manage rollback >> "$LOG_FILE" 2>&1; then
+-                log "ERROR: FR #6 rollback after stock updater failure also failed; manual recovery required"
++            log "ERROR: Hermes update failed with exit $update_rc; restoring ordered carry set transaction"
++            if ! carry_set_manage rollback >> "$LOG_FILE" 2>&1; then
++                log "ERROR: ordered carry set rollback after stock updater failure also failed; manual recovery required"
+             fi
+         fi
+         after="$(version_line)"
+@@ -298,23 +302,24 @@
+         hermes_changes="$(summarize_git_range /usr/local/lib/hermes-agent "$hermes_before_commit" "$hermes_after_commit")"
+     fi
+ elif [ "$check_rc" -eq 0 ]; then
+-    fr6_audit_output="$(fr6_manage audit 2>> "$LOG_FILE")"
+-    fr6_audit_rc=$?
+-    if [ "$fr6_audit_rc" -eq 0 ]; then
+-        hermes_patch_status="$(fr6_json_status "$fr6_audit_output")"
+-        if [ "$hermes_patch_status" = carried ] || [ "$hermes_patch_status" = incorporated ]; then
+-            hermes_result="No Hermes update available; FR #6 status: $hermes_patch_status"
++    carry_set_audit_output="$(carry_set_manage audit 2>> "$LOG_FILE")"
++    carry_set_audit_rc=$?
++    if [ "$carry_set_audit_rc" -eq 0 ]; then
++        carry_set_top_status="$(carry_set_json_field "$carry_set_audit_output" status)"
++        hermes_patch_status="$(carry_set_json_field "$carry_set_audit_output" carries)"
++        if [ "$carry_set_top_status" = clean ]; then
++            hermes_result="No Hermes update available; ordered carry set status: $hermes_patch_status"
+             log "$hermes_result"
+         else
+             hermes_failed=1
+             hermes_patch_status="failed"
+-            hermes_result="No Hermes update available, but FR #6 audit output was ambiguous"
++            hermes_result="No Hermes update available, but ordered carry set audit output was ambiguous"
+             log "ERROR: $hermes_result"
+         fi
+     else
+         hermes_failed=1
+         hermes_patch_status="failed"
+-        hermes_result="No Hermes update available, but FR #6 accounting failed"
++        hermes_result="No Hermes update available, but ordered carry set accounting failed"
+         log "ERROR: $hermes_result"
+     fi
+ else
+@@ -568,7 +573,7 @@
+         "• *Before:* \`$before\`" \
+         "• *After:* \`$after\`" \
+         "• *Result:* $hermes_result" \
+-        "• *FR #6 carry:* \`$hermes_patch_status\`" \
++        "• *Ordered carry set:* \`$hermes_patch_status\`" \
+         "$hermes_changes_line" "" \
+         "*HERMES WEBUI UPDATE*" \
+         "• *Before:* \`$webui_before\`" \
+@@ -684,7 +689,7 @@
+     "• *Before:* \`$before\`" \
+     "• *After:* \`$after\`" \
+     "• *Result:* $hermes_result" \
+-    "• *FR #6 carry:* \`$hermes_patch_status\`" \
++    "• *Ordered carry set:* \`$hermes_patch_status\`" \
+     "$hermes_changes_line" "" \
+     "*HERMES WEBUI UPDATE*" \
+     "• *Before:* \`$webui_before\`" \
