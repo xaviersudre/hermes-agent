@@ -153,7 +153,37 @@ def test_finalization_requires_exact_authority_and_is_idempotent(tmp_path):
   first=result(fx.cmd('finalize',extra=('--final-acceptance-authority',token)));second=result(fx.cmd('finalize',extra=('--final-acceptance-authority',token)));assert first==second;assert first['status']=='finalized';assert first['rollback_available'] is False;assert not (fx.txn/'venv.snapshot').exists();assert git(fx.repo,'rev-parse','--verify',ref,check=False).returncode
 
 def test_authorized_finalization_resumes_after_snapshot_cleanup_interruption(tmp_path):
-  fx=FX(tmp_path);fx.prepare();out=result(fx.reconcile());state=json.loads((fx.txn/'state.json').read_text());state['snapshot_cleanup_authorized']=True;(fx.txn/'state.json').write_text(json.dumps(state));shutil.rmtree(fx.txn/'venv.snapshot');token='Panoramix-final-acceptance:'+out['transaction_id'];done=result(fx.cmd('finalize',extra=('--final-acceptance-authority',token)));assert done['status']=='finalized'
+  fx=FX(tmp_path);(fx.venv/'second').write_text('evidence\n');fx.prepare();out=result(fx.reconcile());token='Panoramix-final-acceptance:'+out['transaction_id']
+  interrupted=fx.cmd('finalize',check=False,extra=('--final-acceptance-authority',token),env={'CARRY_MANAGER_INTERRUPT_DURING_SNAPSHOT_CLEANUP':'1'});assert interrupted.returncode;state=json.loads((fx.txn/'state.json').read_text());tomb=fx.txn/'venv.snapshot.cleanup'
+  assert state['snapshot_cleanup_authorized'] is True;assert state['snapshot_cleanup_started'] is True;assert not (fx.txn/'venv.snapshot').exists();assert tomb.is_dir();assert len(list(tomb.rglob('*')))<4
+  done=result(fx.cmd('finalize',extra=('--final-acceptance-authority',token)));assert done['status']=='finalized';assert not tomb.exists()
+
+def test_finalization_fails_closed_on_unmarked_missing_or_tombstoned_snapshot(tmp_path):
+  fx=FX(tmp_path/'missing');fx.prepare();out=result(fx.reconcile());token='Panoramix-final-acceptance:'+out['transaction_id'];shutil.rmtree(fx.txn/'venv.snapshot')
+  missing=fx.cmd('finalize',check=False,extra=('--final-acceptance-authority',token));assert missing.returncode;assert 'snapshot missing' in missing.stderr.lower()
+  fx=FX(tmp_path/'tombstoned');fx.prepare();out=result(fx.reconcile());token='Panoramix-final-acceptance:'+out['transaction_id'];os.replace(fx.txn/'venv.snapshot',fx.txn/'venv.snapshot.cleanup')
+  tombstoned=fx.cmd('finalize',check=False,extra=('--final-acceptance-authority',token));assert tombstoned.returncode;assert 'unauthorized dependency cleanup tombstone' in tombstoned.stderr.lower()
+
+def test_finalization_verifies_tombstone_before_cleanup_start(tmp_path):
+  fx=FX(tmp_path);fx.prepare();out=result(fx.reconcile());token='Panoramix-final-acceptance:'+out['transaction_id'];state=json.loads((fx.txn/'state.json').read_text());state['snapshot_cleanup_authorized']=True;(fx.txn/'state.json').write_text(json.dumps(state));os.replace(fx.txn/'venv.snapshot',fx.txn/'venv.snapshot.cleanup');(fx.txn/'venv.snapshot.cleanup'/'generation').write_text('tampered\n')
+  p=fx.cmd('finalize',check=False,extra=('--final-acceptance-authority',token));assert p.returncode;assert 'snapshot identity mismatch' in p.stderr.lower()
+
+@pytest.mark.parametrize('metadata',['mtime','xattr','owner','hardlink'])
+def test_post_success_rollback_fails_closed_on_snapshot_metadata_mismatch(tmp_path,metadata):
+  fx=FX(tmp_path)
+  if metadata=='hardlink': os.link(fx.venv/'generation',fx.venv/'generation.link')
+  fx.prepare();out=result(fx.reconcile());head=out['head'];target=fx.txn/'venv.snapshot'/'generation'
+  if metadata=='mtime':
+    before=target.stat();os.utime(target,ns=(before.st_atime_ns,before.st_mtime_ns+1_000_000_000))
+  elif metadata=='xattr':
+    try: os.setxattr(target,'user.fr12-test',b'tampered')
+    except OSError as exc: pytest.skip(f'xattrs unsupported: {exc}')
+  elif metadata=='owner':
+    if os.geteuid()!=0: pytest.skip('ownership mutation requires root')
+    os.chown(target,1,1)
+  else:
+    parent=target.parent;before=parent.stat();replacement=parent/'replacement';shutil.copy2(target,replacement);os.replace(replacement,target);os.utime(parent,ns=(before.st_atime_ns,before.st_mtime_ns))
+  p=fx.cmd('rollback',check=False);assert p.returncode;assert 'snapshot identity mismatch' in p.stderr.lower();assert git(fx.repo,'rev-parse','HEAD').stdout.strip()==head
 
 def test_audit_and_reconcile_are_idempotent(tmp_path):
   fx=FX(tmp_path);fx.prepare();first=result(fx.reconcile());repeat=result(fx.reconcile());assert first==repeat;head=git(fx.repo,'rev-parse','HEAD').stdout.strip();a1=result(fx.cmd('audit'));a2=result(fx.cmd('audit'));assert a1==a2;shutil.rmtree(fx.txn);fx.prepare();second=result(fx.reconcile());assert first['carries']==second['carries'];assert git(fx.repo,'rev-parse','HEAD').stdout.strip()==head

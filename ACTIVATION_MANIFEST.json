@@ -42,7 +42,7 @@
     "npm_path": "/root/.hermes/node/bin/npm",
     "npm_version": "10.9.8"
   },
-  "manager_sha256": "c3802ab20fdac0948913e4d6826ae4519a4d42d1956feef2b7b32cae311bc603",
+  "manager_sha256": "4df9cb347bb43a4c9e4ac921f2fd22a2d9643a2508aac9d1873a37695b43809b",
   "prior_failed_activation": {
     "mutated_by_this_stage": false,
     "path": "/root/.hermes/backups/carry-set/activation-20260731T220510Z",

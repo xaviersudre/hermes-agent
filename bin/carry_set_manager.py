@@ -45,11 +45,18 @@ def patch_scope(text:str)->list[str]:
 def now()->str:return datetime.now(timezone.utc).isoformat()
 def tree_identity(root:Path)->str:
     if not root.is_dir() or root.is_symlink():raise ManagerError('dependency snapshot missing or unsafe')
-    entries=[]
+    entries=[];hardlinks={}
     for path in [root,*sorted(root.rglob('*'),key=lambda p:str(p.relative_to(root)))]:
-        rel='.' if path==root else str(path.relative_to(root));mode=path.lstat().st_mode;entry={'path':rel,'mode':stat.S_IMODE(mode)}
+        rel='.' if path==root else str(path.relative_to(root));info=path.lstat();mode=info.st_mode
+        try:
+            xattrs=[{'name':name,'sha256':hashlib.sha256(os.getxattr(path,name,follow_symlinks=False)).hexdigest()} for name in sorted(os.listxattr(path,follow_symlinks=False))]
+        except OSError as e:raise ManagerError(f'dependency snapshot metadata unreadable: {rel}: {e}')
+        entry={'path':rel,'mode':stat.S_IMODE(mode),'uid':info.st_uid,'gid':info.st_gid,'mtime_ns':info.st_mtime_ns,'xattrs':xattrs}
         if stat.S_ISDIR(mode):entry['kind']='directory'
-        elif stat.S_ISREG(mode):entry.update(kind='file',sha256=digest(path),size=path.stat().st_size)
+        elif stat.S_ISREG(mode):
+            entry.update(kind='file',sha256=digest(path),size=info.st_size)
+            if info.st_nlink>1:
+                key=(info.st_dev,info.st_ino);entry['hardlink_to']=hardlinks.setdefault(key,rel)
         elif stat.S_ISLNK(mode):entry.update(kind='symlink',target=os.readlink(path))
         else:raise ManagerError(f'dependency snapshot contains unsupported object: {rel}')
         entries.append(entry)
@@ -277,18 +284,29 @@ class Manager:
         s=self._bound_state({'succeeded','finalized'});expected='Panoramix-final-acceptance:'+s['transaction_id']
         if not self.final_acceptance_authority:raise ManagerError('explicit final acceptance authority is required')
         if self.final_acceptance_authority!=expected:raise ManagerError('final acceptance authority mismatch')
-        snap=self.txn/'venv.snapshot';ref=s['backup_ref']
+        snap=self.txn/'venv.snapshot';tomb=self.txn/'venv.snapshot.cleanup';ref=s['backup_ref']
         if s['status']=='finalized':
-            if snap.exists() or git(self.repo,'rev-parse','--verify',ref,check=False).returncode==0:raise ManagerError('finalized rollback cleanup mismatch')
+            if snap.exists() or tomb.exists() or git(self.repo,'rev-parse','--verify',ref,check=False).returncode==0:raise ManagerError('finalized rollback cleanup mismatch')
             return {'status':'finalized','transaction_id':s['transaction_id'],'rollback_available':False}
         if gout(self.repo,'rev-parse','HEAD')!=s['final_head']:raise ManagerError('final source identity mismatch')
         self.ensure_clean()
         if not s.get('snapshot_cleanup_authorized'):
+            if tomb.exists():raise ManagerError('unauthorized dependency cleanup tombstone')
             self._assert_rollback_artifacts(s);s['snapshot_cleanup_authorized']=True;s['cleanup_authorized_at']=now();atomic_json(self.state_path,s)
         if snap.exists():
+            if tomb.exists():raise ManagerError('dependency cleanup state mismatch')
             if tree_identity(snap)!=s['snapshot_identity']:raise ManagerError('dependency snapshot identity mismatch')
-            shutil.rmtree(snap)
-        elif not s.get('snapshot_cleanup_authorized'):raise ManagerError('dependency snapshot missing or unsafe')
+            os.replace(snap,tomb)
+        elif not tomb.exists() and not s.get('snapshot_cleanup_started'):raise ManagerError('dependency snapshot missing or unsafe')
+        if not s.get('snapshot_cleanup_started'):
+            if tree_identity(tomb)!=s['snapshot_identity']:raise ManagerError('dependency snapshot identity mismatch')
+            s['snapshot_cleanup_started']=True;atomic_json(self.state_path,s)
+        if tomb.exists():
+            if os.environ.get('CARRY_MANAGER_INTERRUPT_DURING_SNAPSHOT_CLEANUP')=='1':
+                child=next((p for p in sorted(tomb.rglob('*'),key=lambda p:str(p.relative_to(tomb))) if not p.is_dir() or p.is_symlink()),None)
+                if child is not None:child.unlink()
+                raise ManagerError('interrupted during authorized dependency snapshot cleanup')
+            shutil.rmtree(tomb)
         s['snapshot_cleanup_completed']=True;atomic_json(self.state_path,s)
         ref_result=git(self.repo,'rev-parse','--verify',ref,check=False)
         if ref_result.returncode==0:
