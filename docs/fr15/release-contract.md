@@ -32,16 +32,16 @@ This topology conveys no network mutation authority. Fetch, push, branch/tag cre
 
 ## Release states and authority barriers
 
-State transitions are monotonic except the explicit rollback transition. Each transition is bound to one immutable candidate commit and recorded evidence.
+State transitions are monotonic except the explicit rollback transition. Each non-baseline document contains exactly one immutable `candidate.commit`. QA, stable acceptance, and activation authorization deliberately contain no second candidate-identity field: their evidence is structurally scoped to that sole candidate, and `additionalProperties: false` rejects attempts to name a different QA or authorization candidate.
 
 1. `baseline`: this contract and fixture only. No candidate or authority exists.
 2. `candidate`: x_builder may create one local immutable candidate commit from the exact baseline. Candidate status permits local deterministic verification only. It does not permit stable designation, publication, installation, activation, or restart. Independent QA must review the exact commit.
-3. `stable`: requires named independent QA `PASS` for the exact candidate and Panoramix acceptance of that same immutable commit. A builder commit, self-test, QA of another commit, or transport identity cannot make a candidate stable.
-4. `activation_authorized`: requires stable state plus Xavier's explicit, current authorization naming the exact immutable commit, protected target, and each production action. Before mutation, an exact rollback handle and pre-activation identities must be captured and verified. Stable status alone does not authorize activation.
+3. `stable`: requires named independent QA `PASS` and Panoramix acceptance in the state containing the sole exact candidate. A builder commit, self-test, QA of another commit, a duplicate candidate field, or transport identity cannot make a candidate stable.
+4. `activation_authorized`: requires stable state plus Xavier's explicit, current authorization structurally scoped to the sole candidate. The authorization must have a non-placeholder `xavier-fr15-<UTC>-<nonce>` identity, protected target `/usr/local/lib/hermes-agent`, and exactly the actions `install_candidate`, `activate_candidate`, `restart_hermes_gateway`, and `restart_hermes_webui`; missing, reordered, additional, or substituted actions fail closed. Before mutation, a strong transaction identity and a complete structured rollback handle must capture the backup ref plus pre-activation source, dependency snapshot, updater, manager, and timer-state identities. Stable status alone does not authorize activation.
 5. `active`: requires successful execution only within the exact activation authorization, successful required canaries, preserved rollback evidence, named independent post-activation QA, and Panoramix final acceptance. Execution by itself is not final acceptance.
 6. `rolled_back`: requires restoration and verification against the pre-activation rollback identity. Rollback does not silently restore stable or active status; a new activation requires a new explicit authorization and evidence cycle.
 
-Any missing, stale, mismatched, or ambiguous identity, authorization, QA result, canary, rollback handle, or state transition fails closed.
+Any missing, stale, mismatched, placeholder, or ambiguous identity, authorization, QA result, canary, rollback handle, or state transition fails closed. A one-character string is never valid activation, transaction, or rollback evidence.
 
 ## Rollback model
 
@@ -54,9 +54,9 @@ Rollback must restore the exact pre-activation source and dependency identities.
 - The schema and fixture are the machine-readable contract; the fixture validates against the schema.
 - `baseline_commit`, `baseline_tree`, all FR #12 hashes, carry order, reviewed heads, managed runtime paths/versions, and frozen live observation are immutable.
 - A state names exactly one phase and one candidate identity; a candidate identity cannot change in place.
-- QA and acceptance evidence must name the exact candidate commit; absent evidence is represented as `null`, never inferred.
+- The state has one candidate identity only. QA and acceptance evidence are scoped to that identity by the enclosing release state; duplicate `qa_candidate_commit` or authorization `candidate_commit` properties are forbidden rather than compared or inferred. Absent authorization is represented as `null`.
 - `stable` implies independent QA PASS and Panoramix acceptance.
-- `activation_authorized` implies stable plus Xavier's exact current authorization and a verified rollback handle.
+- `activation_authorized` implies stable plus Xavier's exact current structured authorization for the fixed protected target and complete action set, a strong transaction identity, and a verified structured rollback handle containing all pre-activation identities.
 - `active` implies authorized activation, successful canaries, retained rollback availability, independent post-activation QA PASS, and Panoramix final acceptance.
 - No state may claim a production action that was not actually performed.
 - Protected-source, remote, service, updater, deployment, restart, and publication mutations remain false at this baseline.
@@ -65,4 +65,4 @@ Rollback must restore the exact pre-activation source and dependency identities.
 
 The following are expressly prohibited: editing `/usr/local/lib/hermes-agent`; mutating `/root/worktrees/hermes-fr12-carry-manager`; modifying `/root/.hermes/scripts/x_update_worker.sh`; changing systemd units, services, or timers; installing or activating a candidate; deploying or restarting Hermes/WebUI; fetching, pushing, creating remote branches or tags, publishing, opening issues or pull requests, or otherwise mutating GitHub; rewriting the observed live checkout; deleting or changing rollback evidence; and treating this builder handoff as QA, final acceptance, or production authority.
 
-Only the three FR #15 paths named by the task may differ from the exact base. x_builder owns local integration; x_qa independently verifies the immutable handoff; Panoramix alone owns final acceptance.
+The baseline release commit changes only the three FR #15 contract, fixture, and schema paths named by its task. This narrowly authorized remediation may additionally change `tests/test_fr15_release_state_schema.py`; no other path may differ. x_builder owns local integration; x_qa independently verifies the immutable handoff; Panoramix alone owns final acceptance.

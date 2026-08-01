@@ -48,7 +48,6 @@
   "candidate": null,
   "authority": {
     "independent_qa": "pending",
-    "qa_candidate_commit": null,
     "panoramix_stable_acceptance": false,
     "xavier_activation_authorization": null,
     "post_activation_qa": "not_applicable",

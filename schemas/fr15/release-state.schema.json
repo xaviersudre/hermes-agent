@@ -52,8 +52,48 @@
   "$defs": {
     "sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-    "nullableNonEmptyString": {
-      "oneOf": [{"type": "null"}, {"type": "string", "minLength": 1}]
+    "activationAuthorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["authorization_id", "protected_target", "actions"],
+      "properties": {
+        "authorization_id": {
+          "type": "string",
+          "pattern": "^xavier-fr15-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16,64}$"
+        },
+        "protected_target": {"const": "/usr/local/lib/hermes-agent"},
+        "actions": {
+          "const": [
+            "install_candidate",
+            "activate_candidate",
+            "restart_hermes_gateway",
+            "restart_hermes_webui"
+          ]
+        }
+      }
+    },
+    "transactionId": {
+      "type": "string",
+      "pattern": "^fr15-activation-[0-9a-f]{64}$"
+    },
+    "rollbackHandle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backup_ref", "pre_activation_source_commit", "dependency_snapshot_sha256",
+        "updater_sha256", "manager_sha256", "timer_state_sha256"
+      ],
+      "properties": {
+        "backup_ref": {
+          "type": "string",
+          "pattern": "^refs/hermes/fr15/rollback/[0-9a-f]{40}$"
+        },
+        "pre_activation_source_commit": {"$ref": "#/$defs/sha1"},
+        "dependency_snapshot_sha256": {"$ref": "#/$defs/sha256"},
+        "updater_sha256": {"$ref": "#/$defs/sha256"},
+        "manager_sha256": {"$ref": "#/$defs/sha256"},
+        "timer_state_sha256": {"$ref": "#/$defs/sha256"}
+      }
     },
     "immutableBaseline": {
       "type": "object",
@@ -145,14 +185,18 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "independent_qa", "qa_candidate_commit", "panoramix_stable_acceptance",
+        "independent_qa", "panoramix_stable_acceptance",
         "xavier_activation_authorization", "post_activation_qa", "panoramix_final_acceptance"
       ],
       "properties": {
         "independent_qa": {"enum": ["pending", "pass", "fail"]},
-        "qa_candidate_commit": {"$ref": "#/$defs/nullableNonEmptyString"},
         "panoramix_stable_acceptance": {"type": "boolean"},
-        "xavier_activation_authorization": {"$ref": "#/$defs/nullableNonEmptyString"},
+        "xavier_activation_authorization": {
+          "oneOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/activationAuthorization"}
+          ]
+        },
         "post_activation_qa": {"enum": ["not_applicable", "pending", "pass", "fail"]},
         "panoramix_final_acceptance": {"type": "boolean"}
       }
@@ -163,8 +207,12 @@
       "required": ["status", "transaction_id", "rollback_handle", "rollback_available", "canaries_passed"],
       "properties": {
         "status": {"enum": ["not_started", "authorized", "active", "rolled_back"]},
-        "transaction_id": {"$ref": "#/$defs/nullableNonEmptyString"},
-        "rollback_handle": {"$ref": "#/$defs/nullableNonEmptyString"},
+        "transaction_id": {
+          "oneOf": [{"type": "null"}, {"$ref": "#/$defs/transactionId"}]
+        },
+        "rollback_handle": {
+          "oneOf": [{"type": "null"}, {"$ref": "#/$defs/rollbackHandle"}]
+        },
         "rollback_available": {"type": "boolean"},
         "canaries_passed": {"type": "boolean"}
       }
@@ -179,7 +227,6 @@
           "authority": {
             "properties": {
               "independent_qa": {"const": "pending"},
-              "qa_candidate_commit": {"type": "null"},
               "panoramix_stable_acceptance": {"const": false},
               "xavier_activation_authorization": {"type": "null"},
               "post_activation_qa": {"const": "not_applicable"},
@@ -233,7 +280,6 @@
           "authority": {
             "properties": {
               "independent_qa": {"const": "pass"},
-              "qa_candidate_commit": {"$ref": "#/$defs/sha1"},
               "panoramix_stable_acceptance": {"const": true}
             }
           }
@@ -267,11 +313,15 @@
       "if": {"properties": {"phase": {"enum": ["activation_authorized", "active", "rolled_back"]}}, "required": ["phase"]},
       "then": {
         "properties": {
-          "authority": {"properties": {"xavier_activation_authorization": {"type": "string", "minLength": 1}}},
+          "authority": {
+            "properties": {
+              "xavier_activation_authorization": {"$ref": "#/$defs/activationAuthorization"}
+            }
+          },
           "activation": {
             "properties": {
-              "transaction_id": {"type": "string", "minLength": 1},
-              "rollback_handle": {"type": "string", "minLength": 1},
+              "transaction_id": {"$ref": "#/$defs/transactionId"},
+              "rollback_handle": {"$ref": "#/$defs/rollbackHandle"},
               "rollback_available": {"const": true}
             }
           }
