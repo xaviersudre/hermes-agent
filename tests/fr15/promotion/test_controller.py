@@ -294,6 +294,38 @@ def test_remote_configured_or_non_bare_repository_is_refused_by_default(
         non_bare.promote(payload)
 
 
+@pytest.mark.parametrize("conditional", [False, True], ids=["include", "include-if"])
+def test_remote_from_local_include_is_refused_before_mutation(
+    bare_repo: tuple[Path, str, str], tmp_path: Path, conditional: bool
+):
+    repo, old, candidate = bare_repo
+    included = tmp_path / "included.cfg"
+    included.write_text(
+        '[remote "origin"]\n\turl = https://example.invalid/fork.git\n',
+        encoding="utf-8",
+    )
+    include_key = (
+        f"includeIf.gitdir:{repo}.path" if conditional else "include.path"
+    )
+    git(repo, "config", "--local", include_key, str(included))
+    assert (
+        git(repo, "config", "--includes", "--local", "--get-regexp", r"^remote\.")
+        == "remote.origin.url https://example.invalid/fork.git"
+    )
+    payload = request(old, candidate)
+    controller = PromotionController(
+        repo,
+        tmp_path / "included-remote.json",
+        trusted_acceptance_sha256=digest(payload["acceptance"]),
+    )
+
+    with pytest.raises(PromotionError, match="must not define remotes"):
+        controller.promote(payload)
+
+    assert git(repo, "rev-parse", "refs/heads/stable") == old
+    assert not controller.state_path.exists()
+
+
 def test_prepared_state_with_completed_refs_is_ambiguous_not_silently_reconciled(
     bare_repo: tuple[Path, str, str], tmp_path: Path
 ):

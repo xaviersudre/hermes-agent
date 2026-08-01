@@ -155,7 +155,12 @@ class PromotionController:
         if bare_result.returncode != 0 or bare_result.stdout.strip() != "true":
             raise PromotionError("repository must be bare")
         remote_config = self._git(
-            "config", "--local", "--get-regexp", r"^remote\.", check=False
+            "config",
+            "--includes",
+            "--local",
+            "--get-regexp",
+            r"^remote\.",
+            check=False,
         )
         if remote_config.returncode not in {0, 1}:
             raise PromotionError("repository remote configuration is unreadable")
