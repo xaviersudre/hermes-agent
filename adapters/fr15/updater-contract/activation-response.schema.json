@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/hermes/fr15/activation-response.schema.json",
+  "title": "FR15 activation adapter response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "operation", "status", "candidate_commit", "protected_target",
+    "request_sha256", "canaries", "rollback_preserved"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "operation": {"const": "activation"},
+    "status": {"const": "succeeded"},
+    "candidate_commit": {"type": "string", "pattern": "^(?!0{40}$)[0-9a-f]{40}$"},
+    "protected_target": {"const": "/usr/local/lib/hermes-agent"},
+    "request_sha256": {"type": "string", "pattern": "^(?!0{64}$)[0-9a-f]{64}$"},
+    "canaries": {
+      "const": {"gateway": "pass", "webui": "pass"}
+    },
+    "rollback_preserved": {"const": true}
+  }
+}

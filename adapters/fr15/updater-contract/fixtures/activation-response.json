@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "operation": "activation",
+  "status": "succeeded",
+  "candidate_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "protected_target": "/usr/local/lib/hermes-agent",
+  "request_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "canaries": {
+    "gateway": "pass",
+    "webui": "pass"
+  },
+  "rollback_preserved": true
+}

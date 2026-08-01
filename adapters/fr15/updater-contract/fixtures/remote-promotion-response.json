@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "operation": "remote_promotion",
+  "status": "succeeded",
+  "candidate_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "remote_url": "https://github.com/xaviersudre/hermes-agent.git",
+  "remote_ref": "refs/heads/fr15/candidate-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "request_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

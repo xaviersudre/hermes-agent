@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/hermes/fr15/remote-promotion-response.schema.json",
+  "title": "FR15 remote promotion adapter response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "operation", "status", "candidate_commit", "remote_url",
+    "remote_ref", "request_sha256"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "operation": {"const": "remote_promotion"},
+    "status": {"const": "succeeded"},
+    "candidate_commit": {"type": "string", "pattern": "^(?!0{40}$)[0-9a-f]{40}$"},
+    "remote_url": {"const": "https://github.com/xaviersudre/hermes-agent.git"},
+    "remote_ref": {
+      "type": "string",
+      "pattern": "^refs/heads/fr15/candidate-(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "request_sha256": {"type": "string", "pattern": "^(?!0{64}$)[0-9a-f]{64}$"}
+  }
+}
