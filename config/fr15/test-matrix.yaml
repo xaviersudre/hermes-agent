@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "scenarios": [
+    "clean_upstream_advance",
+    "divergence_3_ahead_17_behind",
+    "ordered_carry_replay",
+    "independent_retirement",
+    "conflict_abort",
+    "dirty_tree_rejection",
+    "failed_test_rejection",
+    "rollback",
+    "tampering",
+    "idempotent_rerun",
+    "no_network",
+    "outside_sentinel_write_boundary"
+  ]
+}

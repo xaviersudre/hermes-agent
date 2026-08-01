@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "expected": {
+    "clean_upstream_advance": "publish-eligible success after one local upstream commit",
+    "divergence_3_ahead_17_behind": "exact divergence observed, stock reset simulated, three carries replayed",
+    "ordered_carry_replay": ["carry: c1", "carry: c2", "carry: c3"],
+    "independent_retirement": {"c1": "carried", "c2": "retired", "c3": "carried"},
+    "conflict_abort": "nonzero with exact source and dependency rollback",
+    "dirty_tree_rejection": "nonzero before transaction creation",
+    "failed_test_rejection": "nonzero with exact source and dependency rollback",
+    "rollback": "successful reconcile remains explicitly rollbackable",
+    "tampering": "patch byte mutation rejected by pinned checksum",
+    "idempotent_rerun": "reconcile and audit results stable on repeat",
+    "no_network": "absolute local Git remote with GIT_ALLOW_PROTOCOL=file",
+    "outside_sentinel_write_boundary": "sentinel SHA-256 unchanged"
+  }
+}
