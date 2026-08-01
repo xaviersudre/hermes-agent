@@ -172,6 +172,48 @@ def test_activation_authorization_rejects_shaped_placeholder_id(authorization_id
 
 
 @pytest.mark.parametrize(
+    "utc",
+    [
+        "20260229T000000Z",
+        "19000229T000000Z",
+        "20260431T000000Z",
+        "20260631T000000Z",
+        "20260931T000000Z",
+        "20261131T000000Z",
+        "20260001T000000Z",
+        "20260100T000000Z",
+        "20260132T000000Z",
+        "20260101T240000Z",
+        "20260101T236000Z",
+        "20260101T235960Z",
+    ],
+)
+def test_activation_authorization_rejects_invalid_gregorian_utc(utc: str):
+    state = valid_state("activation_authorized")
+    authorization = state["authority"]["xavier_activation_authorization"]
+    authorization["authorization_id"] = f"xavier-fr15-{utc}-0123456789abcdef"
+    assert errors(state)
+
+
+@pytest.mark.parametrize(
+    "utc",
+    [
+        "20240229T000000Z",
+        "20000229T000000Z",
+        "20260228T235959Z",
+        "20260430T235959Z",
+        "20260101T000000Z",
+        "20261231T235959Z",
+    ],
+)
+def test_activation_authorization_accepts_valid_gregorian_utc(utc: str):
+    state = valid_state("activation_authorized")
+    authorization = state["authority"]["xavier_activation_authorization"]
+    authorization["authorization_id"] = f"xavier-fr15-{utc}-0123456789abcdef"
+    assert errors(state) == []
+
+
+@pytest.mark.parametrize(
     ("field", "value"),
     [
         ("transaction_id", "fr15-activation-" + "0" * 64),
