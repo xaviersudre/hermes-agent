@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes.local/schemas/fr15/sync-state.schema.json",
+  "title": "FR15 fork synchronization candidate decision",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "format",
+    "status",
+    "candidate_identity",
+    "upstream_checkout",
+    "upstream_sha",
+    "upstream_tree",
+    "carry_set_sha256",
+    "membership_sha256",
+    "carry_order",
+    "incorporated",
+    "still_needed",
+    "candidate_checkout",
+    "candidate_commit",
+    "candidate_tree",
+    "candidate_manifest",
+    "candidate_manifest_sha256",
+    "checkout_bound_probes",
+    "network_operations",
+    "release_engine_api"
+  ],
+  "properties": {
+    "schema": {"const": 1},
+    "format": {"const": "fr15-sync-candidate/v1"},
+    "status": {"const": "candidate_ready"},
+    "candidate_identity": {
+      "type": "string",
+      "pattern": "^(?!0{64}$)[0-9a-f]{64}$"
+    },
+    "upstream_checkout": {"type": "string", "pattern": "^/"},
+    "upstream_sha": {
+      "type": "string",
+      "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "upstream_tree": {
+      "type": "string",
+      "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "carry_set_sha256": {
+      "type": "string",
+      "pattern": "^(?!0{64}$)[0-9a-f]{64}$"
+    },
+    "membership_sha256": {
+      "type": "string",
+      "pattern": "^(?!0{64}$)[0-9a-f]{64}$"
+    },
+    "carry_order": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "incorporated": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "still_needed": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "candidate_checkout": {"type": "string", "pattern": "^/"},
+    "candidate_commit": {
+      "type": "string",
+      "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "candidate_tree": {
+      "type": "string",
+      "pattern": "^(?!0{40}$)[0-9a-f]{40}$"
+    },
+    "candidate_manifest": {"type": "string", "pattern": "^/"},
+    "candidate_manifest_sha256": {
+      "type": "string",
+      "pattern": "^(?!0{64}$)[0-9a-f]{64}$"
+    },
+    "checkout_bound_probes": {"const": true},
+    "network_operations": {"const": false},
+    "release_engine_api": {"const": "lib.fr15.carry.CarryAssembler"}
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/hermes/fr15/updater-transaction.schema.json",
+  "title": "FR15 disposable fork-aware updater transaction receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "transaction_id", "status", "core", "webui", "paths", "backup_root", "failure_phase"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "transaction_id": {"type": "string", "pattern": "^fr15-updater-[0-9a-f]{24}$"},
+    "status": {"enum": ["prepared", "committed", "rolled_back", "rollback_failed"]},
+    "core": {"$ref": "#/$defs/source"},
+    "webui": {"allOf": [{"$ref": "#/$defs/source"}, {"type": "object", "required": ["installed"], "properties": {"installed": {"const": false}}}]},
+    "paths": {
+      "type": "object", "additionalProperties": false,
+      "required": ["install_root", "dependency_state", "service_state", "transaction_root"],
+      "properties": {
+        "install_root": {"type": "string"}, "dependency_state": {"type": "string"},
+        "service_state": {"type": "string"}, "transaction_root": {"type": "string"}
+      }
+    },
+    "backup_root": {"type": "string"},
+    "failure_phase": {"type": ["string", "null"]},
+    "error": {"type": "string"}
+  },
+  "$defs": {
+    "sha1": {"type": "string", "pattern": "^(?!0{40}$)[0-9a-f]{40}$"},
+    "sha256": {"type": "string", "pattern": "^(?!0{64}$)[0-9a-f]{64}$"},
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "repository", "commit", "tree", "content_sha256"],
+      "properties": {
+        "path": {"type": "string"}, "repository": {"type": "string"},
+        "commit": {"$ref": "#/$defs/sha1"}, "tree": {"$ref": "#/$defs/sha1"},
+        "content_sha256": {"$ref": "#/$defs/sha256"}, "installed": {"const": false}
+      }
+    }
+  }
+}

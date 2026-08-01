@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "stable_fork": {
+    "repository": "https://github.com/xaviersudre/hermes-agent.git",
+    "approved_commits": ["48051b300d3611015910acff13aa66301e774f3d"]
+  },
+  "official_webui": {
+    "repository": "https://github.com/NousResearch/hermes-webui.git"
+  }
+}

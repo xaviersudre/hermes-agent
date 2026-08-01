@@ -1,0 +1,10 @@
+{
+  "candidate_format": "fr15-sync-candidate/v1",
+  "failure_policy": "quarantine-and-refuse-repeat",
+  "identity_fields": [
+    "upstream_sha",
+    "carry_set_sha256"
+  ],
+  "network_policy": "local-checkouts-only",
+  "schema": 1
+}
