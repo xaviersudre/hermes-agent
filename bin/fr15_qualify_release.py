@@ -18,6 +18,7 @@ def parser() -> argparse.ArgumentParser:
     value.add_argument("--workspace", required=True, type=Path)
     value.add_argument("--manager", required=True, type=Path)
     value.add_argument("--matrix", required=True, type=Path)
+    value.add_argument("--expected-outcomes", required=True, type=Path)
     value.add_argument("--outside-sentinel", type=Path)
     return value
 
@@ -29,6 +30,7 @@ def main() -> int:
             workspace=args.workspace,
             manager_path=args.manager,
             matrix_path=args.matrix,
+            expected_outcomes_path=args.expected_outcomes,
             outside_sentinel=args.outside_sentinel,
         ).run()
     except QualificationError as exc:

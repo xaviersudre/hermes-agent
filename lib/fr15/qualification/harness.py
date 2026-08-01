@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,21 @@ SCENARIOS: Tuple[str, ...] = (
     "outside_sentinel_write_boundary",
 )
 
+EXPECTED_OUTCOMES: Dict[str, Any] = {
+    "clean_upstream_advance": "publish-eligible success after one local upstream commit",
+    "divergence_3_ahead_17_behind": "exact divergence observed, stock reset simulated, three carries replayed",
+    "ordered_carry_replay": ["carry: c1", "carry: c2", "carry: c3"],
+    "independent_retirement": {"c1": "carried", "c2": "retired", "c3": "carried"},
+    "conflict_abort": "nonzero with exact source and dependency rollback",
+    "dirty_tree_rejection": "nonzero before transaction creation",
+    "failed_test_rejection": "nonzero with exact source and dependency rollback",
+    "rollback": "successful reconcile remains explicitly rollbackable",
+    "tampering": "patch byte mutation rejected by pinned checksum",
+    "idempotent_rerun": "reconcile and audit results stable on repeat",
+    "no_network": "absolute local Git remote with GIT_ALLOW_PROTOCOL=file",
+    "outside_sentinel_write_boundary": "sentinel SHA-256 unchanged",
+}
+
 
 class QualificationError(RuntimeError):
     """A qualification precondition or scenario failed."""
@@ -38,18 +54,44 @@ def _canonical(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
+def _sanitized_env(overrides: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Return an environment that cannot inherit ambient Git behavior."""
+    command_env = {
+        key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")
+    }
+    if overrides:
+        command_env.update(
+            {
+                key: value
+                for key, value in overrides.items()
+                if not key.upper().startswith("GIT_")
+            }
+        )
+    command_env.update(
+        {
+            "HOME": "/var/empty",
+            "XDG_CONFIG_HOME": "/var/empty",
+            "LC_ALL": "C",
+            "LANG": "C",
+            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.hooksPath",
+            "GIT_CONFIG_VALUE_0": "/dev/null",
+            "GIT_TEMPLATE_DIR": "/var/empty",
+            "PYTHONNOUSERSITE": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+    )
+    return command_env
+
+
 def _run(
     argv: Sequence[str], cwd: Path, check: bool = True, env: Optional[Dict[str, str]] = None
 ) -> subprocess.CompletedProcess:
-    command_env = {
-        **os.environ,
-        "LC_ALL": "C",
-        "LANG": "C",
-        "GIT_ALLOW_PROTOCOL": "file",
-        "PYTHONNOUSERSITE": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",
-        **(env or {}),
-    }
+    command_env = _sanitized_env(env)
     completed = subprocess.run(
         list(argv), cwd=str(cwd), text=True, capture_output=True, env=command_env
     )
@@ -130,7 +172,7 @@ class _Fixture:
             input=patch.read_text(),
             text=True,
             capture_output=True,
-            env={**os.environ, "LC_ALL": "C", "LANG": "C"},
+            env=_sanitized_env(),
         )
         if patch_id_process.returncode or not patch_id_process.stdout.split():
             raise QualificationError("fixture patch identity failed")
@@ -249,6 +291,7 @@ class ReleaseQualificationHarness:
         workspace: Path,
         manager_path: Path,
         matrix_path: Path,
+        expected_outcomes_path: Path,
         outside_sentinel: Optional[Path] = None,
     ):
         requested_workspace = workspace.expanduser().absolute()
@@ -262,11 +305,25 @@ class ReleaseQualificationHarness:
         self.workspace = requested_workspace
         self.manager = manager_path.expanduser().resolve()
         self.matrix = matrix_path.expanduser().resolve()
-        self.sentinel = outside_sentinel.expanduser().resolve() if outside_sentinel else None
+        self.expected_outcomes = expected_outcomes_path.expanduser().resolve()
+        self.sentinel = None
         if not self.manager.is_file():
             raise QualificationError("manager path is not a regular file")
         if not self.matrix.is_file():
             raise QualificationError("matrix path is not a regular file")
+        if not self.expected_outcomes.is_file():
+            raise QualificationError("expected outcomes path is not a regular file")
+        if outside_sentinel:
+            requested_sentinel = outside_sentinel.expanduser().absolute()
+            try:
+                sentinel_mode = requested_sentinel.lstat().st_mode
+            except OSError as exc:
+                raise QualificationError(
+                    "outside sentinel must be an existing regular file"
+                ) from exc
+            if not stat.S_ISREG(sentinel_mode):
+                raise QualificationError("outside sentinel must be an existing regular file")
+            self.sentinel = requested_sentinel.resolve()
         if self.sentinel and self._inside(self.sentinel, self.workspace):
             raise QualificationError("outside sentinel must not be inside workspace")
         if self.workspace.exists():
@@ -277,6 +334,15 @@ class ReleaseQualificationHarness:
             raise QualificationError("matrix is not JSON-compatible YAML") from exc
         if matrix != {"schema": 1, "scenarios": list(SCENARIOS)}:
             raise QualificationError("matrix does not exactly match the qualification contract")
+        try:
+            expected_outcomes = json.loads(self.expected_outcomes.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            raise QualificationError("expected outcomes are not valid JSON") from exc
+        if expected_outcomes != {"schema": 1, "expected": EXPECTED_OUTCOMES}:
+            raise QualificationError(
+                "expected outcomes do not exactly match the qualification contract"
+            )
+        self._expected = expected_outcomes["expected"]
         self._sentinel_before = _sha(self.sentinel) if self.sentinel else None
 
     @staticmethod
@@ -294,7 +360,12 @@ class ReleaseQualificationHarness:
         return _Fixture(root, self.manager, active=active)
 
     def _pass(self, name: str, **evidence: Any) -> Dict[str, Any]:
-        return {"name": name, "status": "passed", "evidence": evidence}
+        return {
+            "name": name,
+            "status": "passed",
+            "classification": EXPECTED_OUTCOMES[name],
+            "evidence": evidence,
+        }
 
     def _scenario_clean_upstream_advance(self) -> Dict[str, Any]:
         fx = self._fixture("clean_upstream_advance")
@@ -458,6 +529,9 @@ class ReleaseQualificationHarness:
         for name in SCENARIOS:
             method = getattr(self, "_scenario_{}".format(name))
             reports.append(method())
+        classifications = {item["name"]: item["classification"] for item in reports}
+        if classifications != self._expected:
+            raise QualificationError("runtime classifications drifted from expected outcomes")
         if self.sentinel and _sha(self.sentinel) != self._sentinel_before:
             raise QualificationError("outside sentinel changed")
         return {
@@ -468,5 +542,6 @@ class ReleaseQualificationHarness:
             "workspace": str(self.workspace),
             "manager_sha256": _sha(self.manager),
             "matrix_sha256": _sha(self.matrix),
+            "expected_outcomes_sha256": _sha(self.expected_outcomes),
             "scenarios": reports,
         }

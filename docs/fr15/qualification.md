@@ -6,6 +6,8 @@ Status: local candidate only. This harness does not install, activate, restart, 
 
 `bin/fr15_qualify_release.py` qualifies the immutable FR #12 ordered carry manager in newly created disposable Git repositories. The matrix is pinned in `config/fr15/test-matrix.yaml` (JSON-compatible YAML, parsed with the Python standard library). Every Git remote created by the harness is an absolute local filesystem path, and every managed Git subprocess receives `GIT_ALLOW_PROTOCOL=file`.
 
+Every child process receives a sanitized Git environment: inherited `GIT_*` values are removed; system and global config are disabled; `HOME`, XDG config, and Git templates resolve to the empty `/var/empty`; and command-scope `core.hooksPath=/dev/null` disables repository and template hooks. This prevents ambient hooks, aliases, filters, signing, credential helpers, and template content from escaping the disposable boundary.
+
 The matrix exercises:
 
 1. clean upstream advance;
@@ -21,7 +23,7 @@ The matrix exercises:
 11. local-file-only remote enforcement; and
 12. an optional outside-workspace sentinel SHA-256 boundary.
 
-Expected classifications are recorded in `fixtures/fr15/qualification/expected-outcomes.json`.
+Expected classifications are recorded in `fixtures/fr15/qualification/expected-outcomes.json`. The file is a required runtime input: its exact schema and values must match the in-code contract, every emitted scenario classification must match it, and its SHA-256 is included in the report. Tampering or drift is rejected before workspace creation.
 
 ## Run
 
@@ -35,11 +37,12 @@ python3 bin/fr15_qualify_release.py \
   --workspace /tmp/fr15-qualification-run \
   --manager bin/carry_set_manager.py \
   --matrix config/fr15/test-matrix.yaml \
+  --expected-outcomes fixtures/fr15/qualification/expected-outcomes.json \
   --outside-sentinel "$sentinel" \
   > /tmp/fr15-qualification-report.json
 ```
 
-A passing report has `status: passed`, `scenario_count: 12`, each scenario marked `passed`, and `network_policy: local-file-remotes-only`. The report includes the exact manager and matrix SHA-256 identities.
+A passing report has `status: passed`, `scenario_count: 12`, each scenario marked `passed`, and `network_policy: local-file-remotes-only`. The report includes the exact manager, matrix, and expected-outcomes SHA-256 identities.
 
 ## Tests and RED -> GREEN evidence
 
@@ -62,6 +65,8 @@ The focused suite runs the complete 12-scenario matrix twice (direct API and CLI
 ## Safety and rollback notes
 
 - The requested workspace is created with mode `0700`; an existing path is rejected instead of reused or deleted.
+- Missing sentinels and non-regular sentinels (including symlinks, FIFOs, and directories) fail as controlled qualification errors before workspace creation.
+- Ambient Git config, hooks, aliases, filters, signing, credentials, `HOME`, and templates are excluded from every direct and manager-descendant Git subprocess.
 - Scenario paths are descendants of that workspace. The harness never deletes the workspace; the operator may inspect it and remove it later.
 - The manager remains the system under test and is not copied or modified.
 - Conflict and failed-verification scenarios prove automatic restoration to the exact pre-update Git head and dependency snapshot.
