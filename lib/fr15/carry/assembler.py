@@ -39,6 +39,35 @@ def exclusive_write(path: Path, data: bytes, mode: int = 0o444) -> None:
         os.close(descriptor)
 
 
+def git_identity_env() -> dict[str, str]:
+    """Return deterministic Git identity/config settings without host lookup."""
+    return {
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ALLOW_PROTOCOL": "file",
+        "GIT_ASKPASS": os.devnull,
+        "SSH_ASKPASS": os.devnull,
+        "GIT_AUTHOR_NAME": "Hermes FR15 Carry Assembler",
+        "GIT_AUTHOR_EMAIL": "fr15-carry@localhost.invalid",
+        "GIT_COMMITTER_NAME": "Hermes FR15 Carry Assembler",
+        "GIT_COMMITTER_EMAIL": "fr15-carry@localhost.invalid",
+        "EMAIL": "fr15-carry@localhost.invalid",
+        "HOSTNAME": "localhost",
+    }
+
+
+def git_process_env(**overrides: str) -> dict[str, str]:
+    env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "LC_ALL": "C",
+        "LANG": "C",
+        **git_identity_env(),
+    }
+    env.update(overrides)
+    return env
+
+
 def run(argv: list[str], cwd: Path, *, input_bytes: bytes | None = None, check: bool = True):
     process = subprocess.run(
         argv,
@@ -46,7 +75,7 @@ def run(argv: list[str], cwd: Path, *, input_bytes: bytes | None = None, check: 
         input=input_bytes,
         capture_output=True,
         text=input_bytes is None,
-        env={**os.environ, "LC_ALL": "C", "LANG": "C"},
+        env=git_process_env(),
     )
     if check and process.returncode:
         stderr = process.stderr if isinstance(process.stderr, str) else process.stderr.decode(errors="replace")
@@ -280,7 +309,7 @@ class CarryAssembler:
         parent = parent_words[1]
         with tempfile.TemporaryDirectory(prefix="fr15-index-") as directory:
             index_path = Path(directory) / "index"
-            env = {**os.environ, "LC_ALL": "C", "LANG": "C", "GIT_INDEX_FILE": str(index_path)}
+            env = git_process_env(GIT_INDEX_FILE=str(index_path))
             read_tree = subprocess.run(["git", "read-tree", parent], cwd=self.repo, capture_output=True, env=env)
             if read_tree.returncode:
                 return False
@@ -396,30 +425,65 @@ class CarryAssembler:
             if restored[key] != state[key]:
                 raise AssemblyError(f"rollback did not restore checkout {key}")
 
-    def _command_env(self) -> dict[str, str]:
+    def _command_env(self, sandbox: Path) -> dict[str, str]:
         bootstrap = str(Path(__file__).resolve().parent)
+        python_dir = str(Path(self.python).resolve().parent)
+        path = os.pathsep.join(dict.fromkeys((python_dir, "/usr/local/bin", "/usr/bin", "/bin")))
+        home = sandbox / "home"
+        cache = sandbox / "xdg-cache"
+        config = sandbox / "xdg-config"
+        temporary = sandbox / "tmp"
+        for directory in (home, cache, config, temporary):
+            directory.mkdir(mode=0o700)
         return {
-            **os.environ,
+            "PATH": path,
             "LC_ALL": "C",
             "LANG": "C",
+            "HOME": str(home),
+            "XDG_CACHE_HOME": str(cache),
+            "XDG_CONFIG_HOME": str(config),
+            "TMPDIR": str(temporary),
             "PYTHONPATH": os.pathsep.join((bootstrap, str(self.repo))),
             "PYTHONNOUSERSITE": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTEST_ADDOPTS": "-p no:cacheprovider",
             "FR15_CARRY_CHECKOUT": str(self.repo),
+            **git_identity_env(),
         }
+
+    def _run_checkout_command(self, argv: list[str], mutation_label: str):
+        before = self._command_state()
+        cache_link = self.repo / ".pytest-cache"
+        if cache_link.exists() or cache_link.is_symlink():
+            raise AssemblyError("checkout cache path exists before isolated command")
+        process = None
+        cache_intact = False
+        with tempfile.TemporaryDirectory(prefix=".fr15-command-", dir=self.repo.parent) as directory:
+            sandbox = Path(directory)
+            cache_target = sandbox / "pytest-cache"
+            cache_target.mkdir(mode=0o700)
+            cache_link.symlink_to(cache_target, target_is_directory=True)
+            try:
+                process = subprocess.run(
+                    argv,
+                    cwd=self.repo,
+                    text=True,
+                    capture_output=True,
+                    env=self._command_env(sandbox),
+                )
+                cache_intact = cache_link.is_symlink() and cache_link.resolve() == cache_target.resolve()
+            finally:
+                if cache_link.is_symlink() and cache_link.resolve() == cache_target.resolve():
+                    cache_link.unlink()
+        if not cache_intact or self._command_state() != before:
+            raise AssemblyError(mutation_label)
+        return process
 
     def _probe(self, member: dict[str, Any]) -> str:
         argv = self._expand(member["incorporation_probe"])
-        before = self._command_state()
-        process = subprocess.run(
-            argv,
-            cwd=self.repo,
-            text=True,
-            capture_output=True,
-            env=self._command_env(),
+        process = self._run_checkout_command(
+            argv, f"incorporation probe mutated checkout state: {member['name']}"
         )
-        if self._command_state() != before:
-            raise AssemblyError(f"incorporation probe mutated checkout state: {member['name']}")
         if process.returncode == 0:
             return "incorporated"
         if process.returncode == 1:
@@ -432,16 +496,7 @@ class CarryAssembler:
 
     def _verify(self, command: list[str], label: str) -> None:
         argv = self._expand(command)
-        before = self._command_state()
-        process = subprocess.run(
-            argv,
-            cwd=self.repo,
-            text=True,
-            capture_output=True,
-            env=self._command_env(),
-        )
-        if self._command_state() != before:
-            raise AssemblyError(f"{label} mutated checkout state")
+        process = self._run_checkout_command(argv, f"{label} mutated checkout state")
         if process.returncode:
             detail = (process.stderr or process.stdout).strip().splitlines()
             raise AssemblyError(f"{label} failed (exit {process.returncode}): {detail[0] if detail else ''}")
@@ -637,11 +692,7 @@ class CarryAssembler:
                     git(self.repo, "apply", "--index", str(member["_patch_path"]))
                     timestamp = f"@{946684800 + index} +0000"
                     env = {
-                        **os.environ,
-                        "GIT_AUTHOR_NAME": "Hermes FR15 Carry Assembler",
-                        "GIT_AUTHOR_EMAIL": "fr15-carry@localhost.invalid",
-                        "GIT_COMMITTER_NAME": "Hermes FR15 Carry Assembler",
-                        "GIT_COMMITTER_EMAIL": "fr15-carry@localhost.invalid",
+                        **git_process_env(),
                         "GIT_AUTHOR_DATE": timestamp,
                         "GIT_COMMITTER_DATE": timestamp,
                     }
@@ -650,7 +701,7 @@ class CarryAssembler:
                         cwd=self.repo,
                         text=True,
                         capture_output=True,
-                        env={**env, "LC_ALL": "C", "LANG": "C"},
+                        env=env,
                     )
                     if process.returncode:
                         raise AssemblyError(f"commit failed: {name}: {(process.stderr or process.stdout).strip()}")

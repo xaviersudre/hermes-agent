@@ -2,11 +2,19 @@
 from __future__ import annotations
 
 import os
+import socket
 import sys
 from pathlib import Path
 
+
+def _deny_inet_sockets(event, args):
+    if event == "socket.__new__" and len(args) > 1 and args[1] in (socket.AF_INET, socket.AF_INET6):
+        raise PermissionError("FR15 carry verification forbids AF_INET/AF_INET6 sockets")
+
+
 checkout_value = os.environ.get("FR15_CARRY_CHECKOUT")
 if checkout_value:
+    sys.addaudithook(_deny_inet_sockets)
     checkout = str(Path(checkout_value).resolve())
     # Editable-install finders can resolve Hermes modules ahead of a selected
     # checkout even when PYTHONPATH is correct. Remove those process-local

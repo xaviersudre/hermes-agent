@@ -233,6 +233,86 @@ def test_verification_failure_rolls_back_all_applied_carries(tmp_path):
     assert not fx.output.exists()
 
 
+def test_verification_cache_is_redirected_outside_checkout(tmp_path):
+    fx = Fixture(tmp_path, count=1)
+    verification = fx.artifacts / "verification-cache.py"
+    verification.write_text(
+        "from pathlib import Path\n"
+        "cache = Path.cwd() / '.pytest-cache'\n"
+        "cache.mkdir(parents=True, exist_ok=True)\n"
+        "(cache / 'guard.lock').write_text('expected cache state\\n')\n"
+    )
+    fx.update_member(
+        "carry-1",
+        lambda member: member.update(
+            verification_commands=[["{python}", "{artifact_dir}/verification-cache.py"]]
+        ),
+    )
+
+    result = json.loads(fx.assemble().stdout)
+
+    assert result["carries"][0]["outcome"] == "carried"
+    assert not (fx.target / ".pytest-cache").exists()
+    assert git(
+        fx.target, "status", "--porcelain=v1", "--ignored", "--untracked-files=all"
+    ).stdout == ""
+
+
+def test_probe_and_verification_environment_is_sterile(tmp_path):
+    fx = Fixture(tmp_path, count=1)
+    ambient_home = tmp_path / "ambient-home"
+    ambient_home.mkdir()
+    verification = fx.artifacts / "verification-environment.py"
+    verification.write_text(
+        "import os, subprocess\n"
+        "from pathlib import Path\n"
+        "assert os.environ['GIT_CONFIG_NOSYSTEM'] == '1'\n"
+        "assert os.environ['GIT_CONFIG_GLOBAL'] == os.devnull\n"
+        "assert os.environ['GIT_AUTHOR_NAME'] == 'Hermes FR15 Carry Assembler'\n"
+        "assert os.environ['GIT_AUTHOR_EMAIL'] == 'fr15-carry@localhost.invalid'\n"
+        "assert os.environ['GIT_COMMITTER_NAME'] == 'Hermes FR15 Carry Assembler'\n"
+        "assert os.environ['GIT_COMMITTER_EMAIL'] == 'fr15-carry@localhost.invalid'\n"
+        "assert os.environ['HOSTNAME'] == 'localhost'\n"
+        f"assert os.environ['HOME'] != {str(ambient_home)!r}\n"
+        "assert Path(os.environ['HOME']).is_dir()\n"
+        "import socket\n"
+        "try:\n"
+        "    socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+        "except PermissionError:\n"
+        "    pass\n"
+        "else:\n"
+        "    raise AssertionError('AF_INET socket creation was not blocked')\n"
+        "ident = subprocess.run(['git', 'var', 'GIT_COMMITTER_IDENT'], "
+        "text=True, capture_output=True, check=True).stdout\n"
+        "assert ident.startswith('Hermes FR15 Carry Assembler <fr15-carry@localhost.invalid> ')\n"
+    )
+    fx.update_member(
+        "carry-1",
+        lambda member: member.update(
+            verification_commands=[["{python}", "{artifact_dir}/verification-environment.py"]]
+        ),
+    )
+
+    result = json.loads(
+        fx.assemble(
+            env={
+                "HOME": str(ambient_home),
+                "GIT_AUTHOR_NAME": "ambient author",
+                "GIT_AUTHOR_EMAIL": "ambient-author@example.invalid",
+                "GIT_COMMITTER_NAME": "ambient committer",
+                "GIT_COMMITTER_EMAIL": "ambient-committer@example.invalid",
+                "GIT_DIR": str(tmp_path / "ambient-git-dir"),
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "user.name",
+                "GIT_CONFIG_VALUE_0": "ambient config identity",
+                "HOSTNAME": "ambient-host",
+            }
+        ).stdout
+    )
+
+    assert result["carries"][0]["outcome"] == "carried"
+
+
 @pytest.mark.parametrize(
     ("mutation", "needle"),
     [
@@ -469,9 +549,9 @@ def test_existing_candidate_probe_mutation_is_fully_rolled_back(tmp_path):
     fx.base = git(fx.target, "rev-parse", "HEAD").stdout.strip()
     probe = fx.artifacts / "carry-1-probe.py"
     probe.write_text(
-        "import os, subprocess\n"
+        "import subprocess\n"
         "from pathlib import Path\n"
-        "if os.environ.get('FR15_TEST_MUTATE'):\n"
+        "if (Path(__file__).parent / 'mutate').exists():\n"
         " subprocess.run(['git','update-ref','refs/heads/probe-residue','HEAD'], check=True)\n"
         " subprocess.run(['git','config','fr15.probe-residue','true'], check=True)\n"
         " Path('app/carry-1.txt').write_text('mutated\\n')\n"
@@ -496,7 +576,8 @@ def test_existing_candidate_probe_mutation_is_fully_rolled_back(tmp_path):
         "config": config_path.read_bytes(),
     }
 
-    result = fx.assemble(check=False, env={"FR15_TEST_MUTATE": "1"})
+    (fx.artifacts / "mutate").write_text("trigger\n")
+    result = fx.assemble(check=False)
 
     after = {
         "head": git(fx.target, "rev-parse", "HEAD").stdout,
