@@ -363,6 +363,116 @@ def test_failure_and_rollback_are_explicit_records_and_rollback_is_candidate_bou
     ]
 
 
+def test_exact_immediate_active_replay_returns_unchanged_durable_state(tmp_path: Path):
+    manager = ready_manager(tmp_path)
+    remote = remote_authority()
+    manager.record_remote_promotion(
+        remote_response(remote),
+        authority=remote,
+        authority_token=authority_token("remote"),
+        event_id=event("promote"),
+        recorded_at="2026-08-01T00:14:00Z",
+    )
+    authority = activation_authority()
+    manager.mark_activation_ready(
+        authority,
+        authority_token=authority_token("activation"),
+        event_id=event("activation-ready"),
+        recorded_at="2026-08-01T00:15:00Z",
+    )
+    first = manager.record_active(
+        active_response(authority),
+        authority=authority,
+        authority_token=authority_token("activation"),
+        event_id=event("active"),
+        recorded_at="2026-08-01T00:16:00Z",
+    )
+    before = manager.state_path.read_bytes()
+
+    replay = manager.record_active(
+        active_response(authority),
+        authority=authority,
+        authority_token=authority_token("activation"),
+        event_id=event("active"),
+        recorded_at="2026-08-01T00:16:00Z",
+    )
+
+    assert replay == first
+    assert manager.state_path.read_bytes() == before
+    mismatched = active_response(authority)
+    mismatched["rollback_preserved"] = False
+    with pytest.raises(ReleaseManagerError, match="replay"):
+        manager.record_active(
+            mismatched,
+            authority=authority,
+            authority_token=authority_token("activation"),
+            event_id=event("active"),
+            recorded_at="2026-08-01T00:16:00Z",
+        )
+    assert manager.state_path.read_bytes() == before
+
+
+def test_exact_immediate_failure_replay_returns_unchanged_durable_state(tmp_path: Path):
+    manager = ready_manager(tmp_path)
+    first = manager.record_failure(
+        failure_evidence(),
+        event_id=event("failure"),
+        recorded_at="2026-08-01T00:17:00Z",
+    )
+    before = manager.state_path.read_bytes()
+
+    replay = manager.record_failure(
+        failure_evidence(),
+        event_id=event("failure"),
+        recorded_at="2026-08-01T00:17:00Z",
+    )
+
+    assert replay == first
+    assert manager.state_path.read_bytes() == before
+    mismatched = failure_evidence()
+    mismatched["reason"] = "different failure"
+    with pytest.raises(ReleaseManagerError, match="replay"):
+        manager.record_failure(
+            mismatched,
+            event_id=event("failure"),
+            recorded_at="2026-08-01T00:17:00Z",
+        )
+    assert manager.state_path.read_bytes() == before
+
+
+def test_exact_immediate_rollback_replay_returns_unchanged_durable_state(tmp_path: Path):
+    manager = ready_manager(tmp_path)
+    manager.record_failure(
+        failure_evidence(),
+        event_id=event("failure"),
+        recorded_at="2026-08-01T00:17:00Z",
+    )
+    first = manager.record_rolled_back(
+        rollback_evidence(),
+        event_id=event("rollback"),
+        recorded_at="2026-08-01T00:18:00Z",
+    )
+    before = manager.state_path.read_bytes()
+
+    replay = manager.record_rolled_back(
+        rollback_evidence(),
+        event_id=event("rollback"),
+        recorded_at="2026-08-01T00:18:00Z",
+    )
+
+    assert replay == first
+    assert manager.state_path.read_bytes() == before
+    mismatched = rollback_evidence()
+    mismatched["verification_sha256"] = "e" * 64
+    with pytest.raises(ReleaseManagerError, match="replay"):
+        manager.record_rolled_back(
+            mismatched,
+            event_id=event("rollback"),
+            recorded_at="2026-08-01T00:18:00Z",
+        )
+    assert manager.state_path.read_bytes() == before
+
+
 def test_cli_executes_local_pipeline_and_remote_command_defaults_to_refusal(tmp_path: Path):
     cli = Path(__file__).resolve().parents[3] / "bin" / "fr15_release_manager.py"
     state = tmp_path / "state.json"

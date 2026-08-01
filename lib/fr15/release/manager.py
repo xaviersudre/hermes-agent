@@ -345,21 +345,19 @@ class ReleaseManager:
         event_id: str,
         recorded_at: str,
     ) -> Dict[str, Any]:
-        recorded_at_value = self._validate_event(event_id, recorded_at)
         state = self._load()
+        replay = self._exact_replay_locked(
+            state,
+            target=target,
+            evidence=evidence,
+            details=details,
+            event_id=event_id,
+            recorded_at=recorded_at,
+        )
+        if replay is not None:
+            return replay
+        recorded_at_value = self._validate_event(event_id, recorded_at)
         input_sha256 = _digest(evidence)
-        for existing in state["records"]:
-            if existing["event_id"] != event_id:
-                continue
-            if (
-                existing["state"] == target
-                and existing["recorded_at"] == recorded_at
-                and existing["input_sha256"] == input_sha256
-                and existing["details"] == details
-                and state["current_state"] == target
-            ):
-                return state
-            raise ReleaseManagerError("event replay mismatch")
         predecessor_recorded_at = datetime.strptime(
             state["records"][-1]["recorded_at"], "%Y-%m-%dT%H:%M:%SZ"
         )
@@ -385,6 +383,32 @@ class ReleaseManager:
         state["current_state"] = target
         _atomic_json(self.state_path, state)
         return state
+
+    def _exact_replay_locked(
+        self,
+        state: Dict[str, Any],
+        *,
+        target: str,
+        evidence: Dict[str, Any],
+        details: Dict[str, Any],
+        event_id: str,
+        recorded_at: str,
+    ) -> Dict[str, Any] | None:
+        self._validate_event(event_id, recorded_at)
+        input_sha256 = _digest(evidence)
+        for existing in state["records"]:
+            if existing["event_id"] != event_id:
+                continue
+            if (
+                existing["state"] == target
+                and existing["recorded_at"] == recorded_at
+                and existing["input_sha256"] == input_sha256
+                and existing["details"] == details
+                and state["current_state"] == target
+            ):
+                return state
+            raise ReleaseManagerError("event replay mismatch")
+        return None
 
     def discover(
         self,
@@ -845,24 +869,42 @@ class ReleaseManager:
         event_id: str,
         recorded_at: str,
     ) -> Dict[str, Any]:
-        state = self._load()
-        authority = self._validate_activation_authority(
-            state,
-            authority,
-            authority_token,
-            state["records"][-1]["recorded_at"],
-        )
-        if state["records"][-1]["details"].get("authority_sha256") != _digest(
-            authority
-        ):
-            raise ReleaseManagerError("active receipt authority differs from readiness")
-        response = self._validate_activation_receipt(state, authority, response)
-        evidence = {"authority": authority, "response": response}
-        return self._transition(
-            expected="activation_ready",
-            target="active",
-            evidence=evidence,
-            details={
+        with self._lock():
+            state = self._load()
+            if isinstance(authority, dict) and isinstance(response, dict):
+                replay_evidence = {"authority": authority, "response": response}
+                replay_details = {
+                    "authority": authority,
+                    "external_receipt": response,
+                    "authority_id": authority.get("authority_id"),
+                    "authority_sha256": _digest(authority),
+                    "external_receipt_sha256": _digest(response),
+                    "rollback_handle": authority.get("rollback_handle"),
+                    "local_execution_performed": False,
+                }
+                replay = self._exact_replay_locked(
+                    state,
+                    target="active",
+                    evidence=replay_evidence,
+                    details=replay_details,
+                    event_id=event_id,
+                    recorded_at=recorded_at,
+                )
+                if replay is not None:
+                    return replay
+            authority = self._validate_activation_authority(
+                state,
+                authority,
+                authority_token,
+                state["records"][-1]["recorded_at"],
+            )
+            if state["records"][-1]["details"].get("authority_sha256") != _digest(
+                authority
+            ):
+                raise ReleaseManagerError("active receipt authority differs from readiness")
+            response = self._validate_activation_receipt(state, authority, response)
+            evidence = {"authority": authority, "response": response}
+            details = {
                 "authority": authority,
                 "external_receipt": response,
                 "authority_id": authority["authority_id"],
@@ -870,10 +912,15 @@ class ReleaseManager:
                 "external_receipt_sha256": _digest(response),
                 "rollback_handle": authority["rollback_handle"],
                 "local_execution_performed": False,
-            },
-            event_id=event_id,
-            recorded_at=recorded_at,
-        )
+            }
+            return self._transition_locked(
+                expected="activation_ready",
+                target="active",
+                evidence=evidence,
+                details=details,
+                event_id=event_id,
+                recorded_at=recorded_at,
+            )
 
     def record_failure(
         self,
@@ -882,8 +929,7 @@ class ReleaseManager:
         event_id: str,
         recorded_at: str,
     ) -> Dict[str, Any]:
-        state = self._load()
-        self._candidate_bound(state, evidence)
+        details = {"failure_evidence": evidence}
         required = {
             "schema_version",
             "candidate_commit",
@@ -891,24 +937,37 @@ class ReleaseManager:
             "reason",
             "rollback_required",
         }
-        if (
-            set(evidence) != required
-            or not isinstance(evidence["failed_operation"], str)
-            or not evidence["failed_operation"]
-            or not isinstance(evidence["reason"], str)
-            or not evidence["reason"]
-            or not isinstance(evidence["rollback_required"], bool)
-            or state["current_state"] in {"active", "failed", "rolled_back"}
-        ):
-            raise ReleaseManagerError("failure evidence or source state mismatch")
-        return self._transition(
-            expected=state["current_state"],
-            target="failed",
-            evidence=evidence,
-            details={"failure_evidence": evidence},
-            event_id=event_id,
-            recorded_at=recorded_at,
-        )
+        with self._lock():
+            state = self._load()
+            replay = self._exact_replay_locked(
+                state,
+                target="failed",
+                evidence=evidence,
+                details=details,
+                event_id=event_id,
+                recorded_at=recorded_at,
+            )
+            if replay is not None:
+                return replay
+            self._candidate_bound(state, evidence)
+            if (
+                set(evidence) != required
+                or not isinstance(evidence["failed_operation"], str)
+                or not evidence["failed_operation"]
+                or not isinstance(evidence["reason"], str)
+                or not evidence["reason"]
+                or not isinstance(evidence["rollback_required"], bool)
+                or state["current_state"] in {"active", "failed", "rolled_back"}
+            ):
+                raise ReleaseManagerError("failure evidence or source state mismatch")
+            return self._transition_locked(
+                expected=state["current_state"],
+                target="failed",
+                evidence=evidence,
+                details=details,
+                event_id=event_id,
+                recorded_at=recorded_at,
+            )
 
     def record_rolled_back(
         self,
@@ -917,8 +976,6 @@ class ReleaseManager:
         event_id: str,
         recorded_at: str,
     ) -> Dict[str, Any]:
-        state = self._load()
-        self._candidate_bound(state, evidence)
         required = {
             "schema_version",
             "candidate_commit",
@@ -927,38 +984,52 @@ class ReleaseManager:
             "verification_sha256",
             "status",
         }
-        rollback_handle = next(
-            (
-                record["details"].get("rollback_handle")
-                for record in reversed(state["records"])
-                if record["details"].get("rollback_handle") is not None
-            ),
-            None,
-        )
-        expected_handle_sha256 = (
-            _digest(rollback_handle) if rollback_handle is not None else None
-        )
-        expected_restored_commit = (
-            rollback_handle["pre_activation_source_commit"]
-            if rollback_handle is not None
-            else state["candidate"]["candidate_commit"]
-        )
-        if evidence.get("rollback_handle_sha256") != expected_handle_sha256:
-            raise ReleaseManagerError("rollback handle binding mismatch")
-        if (
-            set(evidence) != required
-            or evidence.get("restored_commit") != expected_restored_commit
-            or not _is_sha256(evidence.get("verification_sha256"))
-            or evidence.get("status") != "verified"
-            or state["current_state"]
-            not in {"remote_promoted", "activation_ready", "active", "failed"}
-        ):
-            raise ReleaseManagerError("rollback evidence or source state mismatch")
-        return self._transition(
-            expected=state["current_state"],
-            target="rolled_back",
-            evidence=evidence,
-            details={"rollback_evidence": evidence},
-            event_id=event_id,
-            recorded_at=recorded_at,
-        )
+        details = {"rollback_evidence": evidence}
+        with self._lock():
+            state = self._load()
+            replay = self._exact_replay_locked(
+                state,
+                target="rolled_back",
+                evidence=evidence,
+                details=details,
+                event_id=event_id,
+                recorded_at=recorded_at,
+            )
+            if replay is not None:
+                return replay
+            self._candidate_bound(state, evidence)
+            rollback_handle = next(
+                (
+                    record["details"].get("rollback_handle")
+                    for record in reversed(state["records"])
+                    if record["details"].get("rollback_handle") is not None
+                ),
+                None,
+            )
+            expected_handle_sha256 = (
+                _digest(rollback_handle) if rollback_handle is not None else None
+            )
+            expected_restored_commit = (
+                rollback_handle["pre_activation_source_commit"]
+                if rollback_handle is not None
+                else state["candidate"]["candidate_commit"]
+            )
+            if evidence.get("rollback_handle_sha256") != expected_handle_sha256:
+                raise ReleaseManagerError("rollback handle binding mismatch")
+            if (
+                set(evidence) != required
+                or evidence.get("restored_commit") != expected_restored_commit
+                or not _is_sha256(evidence.get("verification_sha256"))
+                or evidence.get("status") != "verified"
+                or state["current_state"]
+                not in {"remote_promoted", "activation_ready", "active", "failed"}
+            ):
+                raise ReleaseManagerError("rollback evidence or source state mismatch")
+            return self._transition_locked(
+                expected=state["current_state"],
+                target="rolled_back",
+                evidence=evidence,
+                details=details,
+                event_id=event_id,
+                recorded_at=recorded_at,
+            )
