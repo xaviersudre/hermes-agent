@@ -15,6 +15,7 @@ from fr15.qualification.harness import (  # noqa: E402
     QualificationError,
     ReleaseQualificationHarness,
     SCENARIOS,
+    _run,
 )
 
 MATRIX = ROOT / "config" / "fr15" / "test-matrix.yaml"
@@ -216,6 +217,70 @@ class QualificationHarnessTests(unittest.TestCase):
                         sentinel,
                     )
                 self.assertFalse(workspace.exists())
+
+    def test_sanitized_child_environment_uses_sterile_git_identity(self):
+        hostile = {
+            "EMAIL": "hostile@outside.invalid",
+            "GIT_AUTHOR_NAME": "hostile-author",
+            "GIT_AUTHOR_EMAIL": "hostile-author@outside.invalid",
+            "GIT_COMMITTER_NAME": "hostile-committer",
+            "GIT_COMMITTER_EMAIL": "hostile-committer@outside.invalid",
+        }
+        script = (
+            "import json, os; "
+            "print(json.dumps({key: os.environ.get(key) for key in "
+            "['EMAIL', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', "
+            "'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']}))"
+        )
+        completed = _run((sys.executable, "-c", script), self.tmp, env=hostile)
+        self.assertEqual(
+            json.loads(completed.stdout),
+            {
+                "EMAIL": "qualification@localhost.invalid",
+                "GIT_AUTHOR_NAME": "qualification-fixture",
+                "GIT_AUTHOR_EMAIL": "qualification@localhost.invalid",
+                "GIT_COMMITTER_NAME": "qualification-fixture",
+                "GIT_COMMITTER_EMAIL": "qualification@localhost.invalid",
+            },
+        )
+
+    def test_cli_rejects_dangling_workspace_symlink_without_traceback(self):
+        workspace = self.tmp / "dangling-workspace"
+        workspace.symlink_to(self.tmp / "missing-target")
+        completed = subprocess.run(
+            [
+                sys.executable,
+                str(CLI),
+                "--workspace",
+                str(workspace),
+                "--manager",
+                str(ROOT / "bin" / "carry_set_manager.py"),
+                "--matrix",
+                str(MATRIX),
+                "--expected-outcomes",
+                str(EXPECTED),
+            ],
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("workspace already exists", completed.stderr)
+        self.assertNotIn("Traceback", completed.stderr)
+        self.assertTrue(workspace.is_symlink())
+        self.assertFalse(workspace.exists())
+
+    def test_workspace_creation_race_fails_as_controlled_qualification_error(self):
+        workspace = self.tmp / "raced-workspace"
+        harness = ReleaseQualificationHarness(
+            workspace,
+            ROOT / "bin" / "carry_set_manager.py",
+            MATRIX,
+            EXPECTED,
+        )
+        workspace.symlink_to(self.tmp / "late-missing-target")
+        with self.assertRaisesRegex(QualificationError, "workspace"):
+            harness.run()
+        self.assertTrue(workspace.is_symlink())
 
     def test_cli_missing_sentinel_is_controlled_and_creates_no_workspace(self):
         workspace = self.tmp / "cli-missing-sentinel-workspace"

@@ -6,7 +6,7 @@ Status: local candidate only. This harness does not install, activate, restart, 
 
 `bin/fr15_qualify_release.py` qualifies the immutable FR #12 ordered carry manager in newly created disposable Git repositories. The matrix is pinned in `config/fr15/test-matrix.yaml` (JSON-compatible YAML, parsed with the Python standard library). Every Git remote created by the harness is an absolute local filesystem path, and every managed Git subprocess receives `GIT_ALLOW_PROTOCOL=file`.
 
-Every child process receives a sanitized Git environment: inherited `GIT_*` values are removed; system and global config are disabled; `HOME`, XDG config, and Git templates resolve to the empty `/var/empty`; and command-scope `core.hooksPath=/dev/null` disables repository and template hooks. This prevents ambient hooks, aliases, filters, signing, credential helpers, and template content from escaping the disposable boundary.
+Every child process receives a sanitized Git environment: inherited `GIT_*` values are removed; system and global config are disabled; `HOME`, XDG config, and Git templates resolve to the empty `/var/empty`; command-scope `core.hooksPath=/dev/null` disables repository and template hooks; and explicit sterile `EMAIL`, author, and committer identities prevent Git from consulting the host name. This prevents ambient hooks, aliases, filters, signing, credential helpers, template content, and identity discovery from escaping the disposable boundary or triggering DNS.
 
 The matrix exercises:
 
@@ -64,7 +64,7 @@ The focused suite runs the complete 12-scenario matrix twice (direct API and CLI
 
 ## Safety and rollback notes
 
-- The requested workspace is created with mode `0700`; an existing path is rejected instead of reused or deleted.
+- The requested workspace is created with mode `0700`; any lexically existing path, including a dangling symlink, is rejected as a controlled qualification error instead of reused or deleted.
 - Missing sentinels and non-regular sentinels (including symlinks, FIFOs, and directories) fail as controlled qualification errors before workspace creation.
 - Ambient Git config, hooks, aliases, filters, signing, credentials, `HOME`, and templates are excluded from every direct and manager-descendant Git subprocess.
 - Scenario paths are descendants of that workspace. The harness never deletes the workspace; the operator may inspect it and remove it later.

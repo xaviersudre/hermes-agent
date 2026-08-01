@@ -81,6 +81,11 @@ def _sanitized_env(overrides: Optional[Dict[str, str]] = None) -> Dict[str, str]
             "GIT_CONFIG_KEY_0": "core.hooksPath",
             "GIT_CONFIG_VALUE_0": "/dev/null",
             "GIT_TEMPLATE_DIR": "/var/empty",
+            "EMAIL": "qualification@localhost.invalid",
+            "GIT_AUTHOR_NAME": "qualification-fixture",
+            "GIT_AUTHOR_EMAIL": "qualification@localhost.invalid",
+            "GIT_COMMITTER_NAME": "qualification-fixture",
+            "GIT_COMMITTER_EMAIL": "qualification@localhost.invalid",
             "PYTHONNOUSERSITE": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
@@ -326,7 +331,7 @@ class ReleaseQualificationHarness:
             self.sentinel = requested_sentinel.resolve()
         if self.sentinel and self._inside(self.sentinel, self.workspace):
             raise QualificationError("outside sentinel must not be inside workspace")
-        if self.workspace.exists():
+        if os.path.lexists(self.workspace):
             raise QualificationError("workspace already exists")
         try:
             matrix = json.loads(self.matrix.read_text())
@@ -524,7 +529,10 @@ class ReleaseQualificationHarness:
         )
 
     def run(self) -> Dict[str, Any]:
-        self.workspace.mkdir(parents=True, mode=0o700)
+        try:
+            self.workspace.mkdir(mode=0o700)
+        except OSError as exc:
+            raise QualificationError("workspace could not be created safely") from exc
         reports: List[Dict[str, Any]] = []
         for name in SCENARIOS:
             method = getattr(self, "_scenario_{}".format(name))
