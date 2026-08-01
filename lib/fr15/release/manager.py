@@ -872,6 +872,7 @@ class ReleaseManager:
         with self._lock():
             state = self._load()
             if isinstance(authority, dict) and isinstance(response, dict):
+                self._authority_token(authority, authority_token, "activation")
                 replay_evidence = {"authority": authority, "response": response}
                 replay_details = {
                     "authority": authority,

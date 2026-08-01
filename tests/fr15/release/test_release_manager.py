@@ -412,6 +412,47 @@ def test_exact_immediate_active_replay_returns_unchanged_durable_state(tmp_path:
     assert manager.state_path.read_bytes() == before
 
 
+@pytest.mark.parametrize("invalid_token", [None, "wrong"], ids=["missing", "wrong"])
+def test_exact_immediate_active_replay_requires_valid_authority_token(
+    tmp_path: Path, invalid_token: str | None
+):
+    manager = ready_manager(tmp_path)
+    remote = remote_authority()
+    manager.record_remote_promotion(
+        remote_response(remote),
+        authority=remote,
+        authority_token=authority_token("remote"),
+        event_id=event("promote"),
+        recorded_at="2026-08-01T00:14:00Z",
+    )
+    authority = activation_authority()
+    manager.mark_activation_ready(
+        authority,
+        authority_token=authority_token("activation"),
+        event_id=event("activation-ready"),
+        recorded_at="2026-08-01T00:15:00Z",
+    )
+    manager.record_active(
+        active_response(authority),
+        authority=authority,
+        authority_token=authority_token("activation"),
+        event_id=event("active"),
+        recorded_at="2026-08-01T00:16:00Z",
+    )
+    before = manager.state_path.read_bytes()
+
+    with pytest.raises(ReleaseManagerError, match="authority token"):
+        manager.record_active(
+            active_response(authority),
+            authority=authority,
+            authority_token=invalid_token,
+            event_id=event("active"),
+            recorded_at="2026-08-01T00:16:00Z",
+        )
+
+    assert manager.state_path.read_bytes() == before
+
+
 def test_exact_immediate_failure_replay_returns_unchanged_durable_state(tmp_path: Path):
     manager = ready_manager(tmp_path)
     first = manager.record_failure(
