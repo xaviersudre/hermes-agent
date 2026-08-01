@@ -28,6 +28,14 @@ Status: CANDIDATE ONLY. No live installation, updater, service, timer, gateway, 
 
 After the separately invoked stock updater, `reconcile` evaluates active carries in order. Probe exit 0 means unambiguously incorporated; exit 1 means absent and permits exact patch application; any other exit is ambiguous and fails closed. Each applied carry gets one commit, then focused verification runs. Combined tests and exact final history/file accounting gate `publish_eligible=true`. Conflict, verification failure, ambiguity, dirtiness, tampering, interruption, or accounting failure restores the single prior source/dependency snapshot and preserves state/log/evidence.
 
+Successful reconcile does not consume rollback evidence. The schema-3 transaction state binds exact source, path, manifest, backup-ref, and complete snapshot identities; success and repeated reconcile both require the retained snapshot and ref to verify and return `rollback_available=true`. Explicit `rollback` therefore remains ready after reconcile and process restart. Cleanup is a separate `finalize` lifecycle transition and requires the exact `Panoramix-final-acceptance:<transaction_id>` acknowledgement; missing or mismatched authority or identity fails closed. Authorized cleanup records resumable markers before deleting the snapshot and ref, becomes idempotently `finalized`, and is never part of ordinary reconcile.
+
+## Update-conflict and rollback analysis
+
+The stock updater may advance or replace the checkout between `prepare` and `reconcile`; this is why the source rollback handle is a durable Git ref to the exact prior object rather than a branch name. Reconcile still permits only a clean history based directly on the selected upstream and exact ordered carry patch/scope identities. A patch conflict, probe ambiguity, unexpected commit/order, dirty tree, or final accounting mismatch triggers rollback of the whole ordered set.
+
+Dependency rollback is independent of source conflict classification: the complete pre-update venv is copied once, content/metadata identified, and retained through successful reconcile and restart. Rollback verifies both source and dependency identities before either is changed. If either handle is absent or mismatched, the manager stops rather than attempting a reset, reinstall, partial prefix rollback, or cleanup. A later upstream update cannot silently invalidate or authorize deletion of the retained transaction; only exact final-acceptance authority for that transaction can finalize it.
+
 The registry remains complete when a carry is retired; removing it only from `order`, recomputing membership, and independently reviewing the reduced candidate reports it as `retired`. PR merge/closure alone is never a retirement predicate.
 
 ## Candidate verification
@@ -51,6 +59,7 @@ The managed-Node WebUI smoke clones exact live WebUI commit `0a31a4a1e2a0977d556
 4. Create one timestamped rollback directory and backup ref exactly as specified in `ROLLBACK.md`; snapshot source and the complete venv once.
 5. Install candidate external artifacts atomically, run `validate-artifacts`, then `prepare`; invoke the stock updater once; on any nonzero result invoke `rollback` and do not restart.
 6. Require `reconcile` status `succeeded`, all carry statuses allowed, `publish_eligible=true`, combined tests green, clean tree, and exact accounting.
-7. Only then install the reviewed worker integration without replacing managed Node/npm selection, and perform separately authorized restarts/canaries. Restore the original timer state. Panoramix retains final acceptance.
+7. Confirm the successful transaction reports `rollback_available=true` and preserve its snapshot/ref across restart and canaries. Only then install the reviewed worker integration without replacing managed Node/npm selection, and perform separately authorized restarts/canaries. Restore the original timer state. Panoramix retains final acceptance.
+8. After Panoramix explicitly accepts the exact transaction, and not before, invoke `finalize --final-acceptance-authority Panoramix-final-acceptance:<transaction_id>` to remove only that transaction's verified snapshot and backup ref.
 
 The prior failed activation remains preserved separately at `/root/.hermes/backups/carry-set/activation-20260731T220510Z`. This candidate-refresh stage neither reads through that failed dependency tree for execution nor changes or deletes any of its evidence.

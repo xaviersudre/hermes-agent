@@ -130,8 +130,33 @@ def test_unsafe_paths_and_symlinks_rejected(tmp_path):
 def test_interruption_rolls_back_and_preserves_evidence(tmp_path):
   fx=FX(tmp_path);prior=git(fx.repo,'rev-parse','HEAD').stdout.strip();fx.prepare();(fx.venv/'generation').write_text('new\n');p=fx.reconcile(check=False,env={'CARRY_MANAGER_INTERRUPT_AFTER':'1'});assert p.returncode;assert 'interrupted' in p.stderr.lower();assert_restored(fx,prior);assert (fx.txn/'state.json').exists()
 
+def test_success_retains_complete_rollback_handle_across_restart(tmp_path):
+  fx=FX(tmp_path);prior=git(fx.repo,'rev-parse','HEAD').stdout.strip();fx.prepare();out=result(fx.reconcile());state=json.loads((fx.txn/'state.json').read_text())
+  assert out['rollback_available'] is True
+  assert out['transaction_id']==state['transaction_id']
+  assert (fx.txn/'venv.snapshot'/'generation').read_text()=='old\n'
+  assert git(fx.repo,'rev-parse',state['backup_ref']).stdout.strip()==prior
+  (fx.venv/'generation').write_text('post-restart\n')
+  rolled=result(fx.cmd('rollback'));assert rolled['rollback_completed'] is True;assert_restored(fx,prior)
+
+def test_post_success_rollback_fails_closed_on_snapshot_identity_mismatch(tmp_path):
+  fx=FX(tmp_path);fx.prepare();out=result(fx.reconcile());head=out['head'];(fx.txn/'venv.snapshot'/'generation').write_text('tampered\n');(fx.venv/'generation').write_text('current\n')
+  p=fx.cmd('rollback',check=False);assert p.returncode;assert 'snapshot identity mismatch' in p.stderr.lower();assert git(fx.repo,'rev-parse','HEAD').stdout.strip()==head;assert (fx.venv/'generation').read_text()=='current\n'
+
+def test_rollback_fails_closed_on_transaction_identity_mismatch(tmp_path):
+  fx=FX(tmp_path);fx.prepare();out=result(fx.reconcile());state=json.loads((fx.txn/'state.json').read_text());state['prior_head']='0'*40;(fx.txn/'state.json').write_text(json.dumps(state));p=fx.cmd('rollback',check=False);assert p.returncode;assert 'transaction identity mismatch' in p.stderr.lower();assert git(fx.repo,'rev-parse','HEAD').stdout.strip()==out['head']
+
+def test_finalization_requires_exact_authority_and_is_idempotent(tmp_path):
+  fx=FX(tmp_path);fx.prepare();out=result(fx.reconcile());state=json.loads((fx.txn/'state.json').read_text());ref=state['backup_ref'];token='Panoramix-final-acceptance:'+out['transaction_id']
+  missing=fx.cmd('finalize',check=False);assert missing.returncode;assert 'final acceptance authority' in missing.stderr.lower();assert (fx.txn/'venv.snapshot').is_dir()
+  wrong=fx.cmd('finalize',check=False,extra=('--final-acceptance-authority','wrong'));assert wrong.returncode;assert 'final acceptance authority mismatch' in wrong.stderr.lower();assert (fx.txn/'venv.snapshot').is_dir()
+  first=result(fx.cmd('finalize',extra=('--final-acceptance-authority',token)));second=result(fx.cmd('finalize',extra=('--final-acceptance-authority',token)));assert first==second;assert first['status']=='finalized';assert first['rollback_available'] is False;assert not (fx.txn/'venv.snapshot').exists();assert git(fx.repo,'rev-parse','--verify',ref,check=False).returncode
+
+def test_authorized_finalization_resumes_after_snapshot_cleanup_interruption(tmp_path):
+  fx=FX(tmp_path);fx.prepare();out=result(fx.reconcile());state=json.loads((fx.txn/'state.json').read_text());state['snapshot_cleanup_authorized']=True;(fx.txn/'state.json').write_text(json.dumps(state));shutil.rmtree(fx.txn/'venv.snapshot');token='Panoramix-final-acceptance:'+out['transaction_id'];done=result(fx.cmd('finalize',extra=('--final-acceptance-authority',token)));assert done['status']=='finalized'
+
 def test_audit_and_reconcile_are_idempotent(tmp_path):
-  fx=FX(tmp_path);fx.prepare();first=result(fx.reconcile());head=git(fx.repo,'rev-parse','HEAD').stdout.strip();a1=result(fx.cmd('audit'));a2=result(fx.cmd('audit'));assert a1==a2;shutil.rmtree(fx.txn);fx.prepare();second=result(fx.reconcile());assert first['carries']==second['carries'];assert git(fx.repo,'rev-parse','HEAD').stdout.strip()==head
+  fx=FX(tmp_path);fx.prepare();first=result(fx.reconcile());repeat=result(fx.reconcile());assert first==repeat;head=git(fx.repo,'rev-parse','HEAD').stdout.strip();a1=result(fx.cmd('audit'));a2=result(fx.cmd('audit'));assert a1==a2;shutil.rmtree(fx.txn);fx.prepare();second=result(fx.reconcile());assert first['carries']==second['carries'];assert git(fx.repo,'rev-parse','HEAD').stdout.strip()==head
 
 def test_migration_accepts_exact_existing_first_carry_behind_new_upstream(tmp_path):
   fx=FX(tmp_path);fx.prepare();fx.reconcile();shutil.rmtree(fx.txn);(fx.seed/'app/upstream.txt').write_text('new\n');git(fx.seed,'add','-A');git(fx.seed,'commit','-qm','upstream advance');git(fx.seed,'push','-q','origin','main');git(fx.repo,'fetch','-q','origin','main');p=fx.cmd('prepare');assert result(p)['existing_carries']==['c1','c2']

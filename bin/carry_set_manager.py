@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Manifest-driven fail-closed ordered transactional Git carry-set manager."""
 from __future__ import annotations
-import argparse, hashlib, json, os, re, shutil, signal, subprocess, sys
+import argparse, hashlib, json, os, re, shutil, signal, stat, subprocess, sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -43,11 +43,22 @@ def patch_scope(text:str)->list[str]:
     if not paths or len(paths)!=len(set(paths)): raise ManagerError('patch scope is empty or duplicated')
     return sorted(paths)
 def now()->str:return datetime.now(timezone.utc).isoformat()
+def tree_identity(root:Path)->str:
+    if not root.is_dir() or root.is_symlink():raise ManagerError('dependency snapshot missing or unsafe')
+    entries=[]
+    for path in [root,*sorted(root.rglob('*'),key=lambda p:str(p.relative_to(root)))]:
+        rel='.' if path==root else str(path.relative_to(root));mode=path.lstat().st_mode;entry={'path':rel,'mode':stat.S_IMODE(mode)}
+        if stat.S_ISDIR(mode):entry['kind']='directory'
+        elif stat.S_ISREG(mode):entry.update(kind='file',sha256=digest(path),size=path.stat().st_size)
+        elif stat.S_ISLNK(mode):entry.update(kind='symlink',target=os.readlink(path))
+        else:raise ManagerError(f'dependency snapshot contains unsupported object: {rel}')
+        entries.append(entry)
+    return hashlib.sha256(canonical(entries)).hexdigest()
 
 class Manager:
     def __init__(self,a):
         self.repo=a.repo.resolve();self.venv=a.venv.resolve();self.txn=a.transaction_dir.resolve();self.art=a.artifact_dir.resolve();self.upstream=a.upstream_ref;self.set_path=self._leaf(self.art,a.set_manifest,'set manifest');self.expected_set_sha=a.set_sha256
-        self.state_path=self.txn/'state.json';self.set:dict={};self.members:dict[str,dict]={};self.active:list[str]=[]
+        self.state_path=self.txn/'state.json';self.set:dict={};self.members:dict[str,dict]={};self.active:list[str]=[];self.final_acceptance_authority=getattr(a,'final_acceptance_authority',None)
     def _leaf(self,root:Path,name:str,label:str)->Path:
         if not isinstance(name,str) or not name or Path(name).is_absolute() or '..' in Path(name).parts or '.git' in Path(name).parts:
             raise ManagerError(f'{label} has unsafe path')
@@ -135,17 +146,37 @@ class Manager:
         try:
             p=run(['cp','-a','--reflink=auto',str(self.venv),str(self.txn/'venv.snapshot')],check=False)
             if p.returncode:raise ManagerError('dependency snapshot failed')
-            return backup,prior
+            return backup,prior,tree_identity(self.txn/'venv.snapshot')
         except BaseException:
             git(self.repo,'update-ref','-d',backup,check=False);raise
+    def _transaction_id(self,s):
+        keys=('schema','repo','venv','transaction_dir','artifact_dir','set_manifest','upstream_ref','prior_head','prior_tree','prior_upstream','backup_ref','set_sha256','membership_sha256','snapshot_identity')
+        try:return hashlib.sha256(canonical({k:s[k] for k in keys})).hexdigest()
+        except KeyError as e:raise ManagerError(f'transaction identity field missing: {e.args[0]}')
+    def _bound_state(self,statuses=None):
+        s=self.state()
+        if s.get('schema')!=3:raise ManagerError('unsupported transaction state schema')
+        bindings={'repo':str(self.repo),'venv':str(self.venv),'transaction_dir':str(self.txn),'artifact_dir':str(self.art),'set_manifest':str(self.set_path),'upstream_ref':self.upstream,'set_sha256':self.expected_set_sha}
+        if any(s.get(k)!=v for k,v in bindings.items()):raise ManagerError('transaction binding/status mismatch')
+        expected_ref='refs/carry-set-backups/'+hashlib.sha256(str(self.txn).encode()).hexdigest()[:20]
+        if s.get('backup_ref')!=expected_ref:raise ManagerError('transaction backup ref identity mismatch')
+        if s.get('transaction_id')!=self._transaction_id(s):raise ManagerError('transaction identity mismatch')
+        if statuses is not None and s.get('status') not in statuses:raise ManagerError('transaction binding/status mismatch')
+        return s
+    def _assert_rollback_artifacts(self,s):
+        ref=git(self.repo,'rev-parse','--verify',s['backup_ref'],check=False)
+        if ref.returncode:raise ManagerError('backup ref missing')
+        if ref.stdout.strip()!=s['prior_head']:raise ManagerError('backup ref mismatch')
+        snap=self.txn/'venv.snapshot'
+        if tree_identity(snap)!=s['snapshot_identity']:raise ManagerError('dependency snapshot identity mismatch')
     def prepare(self):
         val=self.validate();self.ensure_repo();self.ensure_clean();existing=self.history()
         if self.txn.exists():raise ManagerError('transaction directory already exists')
         if not self.venv.is_dir():raise ManagerError('dependency environment missing')
         self.txn.mkdir(parents=True,mode=0o700)
         try:
-            backup,prior=self._snapshot();state={'schema':2,'status':'prepared','prepared_at':now(),'repo':str(self.repo),'venv':str(self.venv),'prior_head':prior,'prior_tree':gout(self.repo,'rev-parse','HEAD^{tree}'),'prior_upstream':gout(self.repo,'rev-parse',self.upstream),'backup_ref':backup,'set_sha256':val['set_sha256'],'membership_sha256':val['membership_sha256'],'existing_carries':existing,'carries':{n:('retired' if n not in self.active else 'pending') for n in self.members},'rollback_completed':False}
-            atomic_json(self.state_path,state);return {'status':'prepared','prior_head':prior,'existing_carries':existing,'order':self.active}
+            backup,prior,snapshot_identity=self._snapshot();state={'schema':3,'status':'prepared','prepared_at':now(),'repo':str(self.repo),'venv':str(self.venv),'transaction_dir':str(self.txn),'artifact_dir':str(self.art),'set_manifest':str(self.set_path),'upstream_ref':self.upstream,'prior_head':prior,'prior_tree':gout(self.repo,'rev-parse','HEAD^{tree}'),'prior_upstream':gout(self.repo,'rev-parse',self.upstream),'backup_ref':backup,'set_sha256':val['set_sha256'],'membership_sha256':val['membership_sha256'],'snapshot_identity':snapshot_identity,'existing_carries':existing,'carries':{n:('retired' if n not in self.active else 'pending') for n in self.members},'rollback_completed':False}
+            state['transaction_id']=self._transaction_id(state);atomic_json(self.state_path,state);return {'status':'prepared','transaction_id':state['transaction_id'],'prior_head':prior,'existing_carries':existing,'order':self.active,'rollback_available':True}
         except BaseException:
             shutil.rmtree(self.txn,ignore_errors=True);raise
     def state(self):
@@ -183,31 +214,32 @@ class Manager:
             if p.is_absolute() or '..' in p.parts:raise ManagerError('unsafe untracked rollback path')
             src=self.repo/p;dst=self.txn/'source-evidence'/'untracked'/p;dst.parent.mkdir(parents=True,exist_ok=True);os.replace(src,dst);state.setdefault('source_evidence',[]).append({'path':rel,'quarantined_path':str(dst.relative_to(self.txn))});atomic_json(self.state_path,state)
     def rollback(self,failure=None):
-        s=self.state();prior=s['prior_head'];backup=s['backup_ref']
+        s=self._bound_state({'prepared','succeeded','failed','rolled_back'});prior=s['prior_head']
         if s.get('rollback_completed'):
             if gout(self.repo,'rev-parse','HEAD')!=prior:raise ManagerError('completed rollback source mismatch')
             self.ensure_clean();return {'status':s['status'],'rollback_completed':True,'head':prior}
-        if gout(self.repo,'rev-parse',backup)!=prior:raise ManagerError('backup ref mismatch')
+        self._assert_rollback_artifacts(s)
         self._quarantine(s);git(self.repo,'reset','--hard',prior)
         snap=self.txn/'venv.snapshot'
-        if not snap.exists():raise ManagerError('dependency snapshot missing')
         failed=self.txn/'failed-venv';os.replace(self.venv,failed)
         try:os.replace(snap,self.venv)
         except BaseException:os.replace(failed,self.venv);raise
-        s.update(status='failed' if failure else 'rolled_back',failure=failure,rollback_completed=True,rolled_back_at=now(),final_head=gout(self.repo,'rev-parse','HEAD'));atomic_json(self.state_path,s)
+        s.update(status='failed' if failure else 'rolled_back',failure=failure,rollback_completed=True,rollback_available=False,rolled_back_at=now(),final_head=gout(self.repo,'rev-parse','HEAD'));atomic_json(self.state_path,s)
         return {'status':s['status'],'rollback_completed':True,'head':s['final_head']}
+    def _success_result(self,s):
+        return {'status':'succeeded','transaction_id':s['transaction_id'],'carries':s['carries'],'head':s['final_head'],'upstream':s['final_upstream'],'changed_files':s['changed_files'],'rollback_available':True,'publish_eligible':True}
     def _finish(self,statuses):
         upstream=gout(self.repo,'rev-parse',self.upstream);head=gout(self.repo,'rev-parse','HEAD')
         if git(self.repo,'merge-base','--is-ancestor',upstream,head,check=False).returncode!=0:
             raise ManagerError('final history is not based directly on selected upstream')
         existing=self.history();expected=[n for n in self.active if statuses[n]=='carried']
         if existing!=expected:raise ManagerError(f'final history accounting mismatch: expected {expected}, found {existing}')
-        self.ensure_clean();s=self.state();snap=self.txn/'venv.snapshot';shutil.rmtree(snap);git(self.repo,'update-ref','-d',s['backup_ref']);s.update(status='succeeded',finished_at=now(),carries=statuses,final_head=gout(self.repo,'rev-parse','HEAD'),final_upstream=gout(self.repo,'rev-parse',self.upstream),changed_files=sorted(gout(self.repo,'diff','--name-only',f'{self.upstream}..HEAD').splitlines()));atomic_json(self.state_path,s)
-        return {'status':'succeeded','carries':statuses,'head':s['final_head'],'upstream':s['final_upstream'],'changed_files':s['changed_files'],'publish_eligible':True}
+        self.ensure_clean();s=self._bound_state({'prepared'});self._assert_rollback_artifacts(s);s.update(status='succeeded',finished_at=now(),carries=statuses,final_head=gout(self.repo,'rev-parse','HEAD'),final_upstream=gout(self.repo,'rev-parse',self.upstream),changed_files=sorted(gout(self.repo,'diff','--name-only',f'{self.upstream}..HEAD').splitlines()),rollback_available=True);atomic_json(self.state_path,s)
+        return self._success_result(s)
     def reconcile(self):
         self.validate();s=self.state()
-        if s.get('status')=='succeeded':return {'status':'succeeded','carries':s['carries'],'head':s['final_head'],'upstream':s['final_upstream'],'changed_files':s['changed_files'],'publish_eligible':True}
-        if s.get('status')!='prepared' or s.get('repo')!=str(self.repo) or s.get('set_sha256')!=digest(self.set_path):raise ManagerError('transaction binding/status mismatch')
+        if s.get('status')=='succeeded':s=self._bound_state({'succeeded'});self._assert_rollback_artifacts(s);return self._success_result(s)
+        s=self._bound_state({'prepared'})
         statuses={n:('retired' if n not in self.active else 'pending') for n in self.members};current=None
         old_handlers={}
         def interrupted(sig,frame):raise InterruptedTransaction(f'interrupted by signal {sig}')
@@ -241,6 +273,32 @@ class Manager:
             raise ManagerError(f'{message}; prior source and dependency snapshot restored')
         finally:
             for sig,h in old_handlers.items():signal.signal(sig,h)
+    def finalize(self):
+        s=self._bound_state({'succeeded','finalized'});expected='Panoramix-final-acceptance:'+s['transaction_id']
+        if not self.final_acceptance_authority:raise ManagerError('explicit final acceptance authority is required')
+        if self.final_acceptance_authority!=expected:raise ManagerError('final acceptance authority mismatch')
+        snap=self.txn/'venv.snapshot';ref=s['backup_ref']
+        if s['status']=='finalized':
+            if snap.exists() or git(self.repo,'rev-parse','--verify',ref,check=False).returncode==0:raise ManagerError('finalized rollback cleanup mismatch')
+            return {'status':'finalized','transaction_id':s['transaction_id'],'rollback_available':False}
+        if gout(self.repo,'rev-parse','HEAD')!=s['final_head']:raise ManagerError('final source identity mismatch')
+        self.ensure_clean()
+        if not s.get('snapshot_cleanup_authorized'):
+            self._assert_rollback_artifacts(s);s['snapshot_cleanup_authorized']=True;s['cleanup_authorized_at']=now();atomic_json(self.state_path,s)
+        if snap.exists():
+            if tree_identity(snap)!=s['snapshot_identity']:raise ManagerError('dependency snapshot identity mismatch')
+            shutil.rmtree(snap)
+        elif not s.get('snapshot_cleanup_authorized'):raise ManagerError('dependency snapshot missing or unsafe')
+        s['snapshot_cleanup_completed']=True;atomic_json(self.state_path,s)
+        ref_result=git(self.repo,'rev-parse','--verify',ref,check=False)
+        if ref_result.returncode==0:
+            if ref_result.stdout.strip()!=s['prior_head']:raise ManagerError('backup ref mismatch')
+            if not s.get('backup_ref_cleanup_authorized'):
+                s['backup_ref_cleanup_authorized']=True;atomic_json(self.state_path,s)
+            git(self.repo,'update-ref','-d',ref)
+        elif not s.get('backup_ref_cleanup_authorized'):raise ManagerError('backup ref missing')
+        s.update(status='finalized',rollback_available=False,backup_ref_cleanup_completed=True,finalized_at=now());atomic_json(self.state_path,s)
+        return {'status':'finalized','transaction_id':s['transaction_id'],'rollback_available':False}
     def audit(self):
         self.validate();self.ensure_repo();self.ensure_clean();existing=self.history();statuses={n:('retired' if n not in self.active else 'pending') for n in self.members}
         for n in existing:statuses[n]='carried'
@@ -251,11 +309,11 @@ class Manager:
         return {'status':'clean','carries':statuses,'head':gout(self.repo,'rev-parse','HEAD'),'upstream':gout(self.repo,'rev-parse',self.upstream),'publish_eligible':True}
 
 def parser():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('command',choices=['validate-artifacts','prepare','reconcile','rollback','audit']);p.add_argument('--repo',type=Path,required=True);p.add_argument('--venv',type=Path,required=True);p.add_argument('--transaction-dir',type=Path,required=True);p.add_argument('--artifact-dir',type=Path,required=True);p.add_argument('--set-manifest',default='carry-set.json');p.add_argument('--set-sha256',required=True);p.add_argument('--upstream-ref',default='origin/main');return p
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('command',choices=['validate-artifacts','prepare','reconcile','rollback','audit','finalize']);p.add_argument('--repo',type=Path,required=True);p.add_argument('--venv',type=Path,required=True);p.add_argument('--transaction-dir',type=Path,required=True);p.add_argument('--artifact-dir',type=Path,required=True);p.add_argument('--set-manifest',default='carry-set.json');p.add_argument('--set-sha256',required=True);p.add_argument('--upstream-ref',default='origin/main');p.add_argument('--final-acceptance-authority');return p
 
 def main():
     a=parser().parse_args();m=Manager(a)
     try:
-        out={'validate-artifacts':m.validate,'prepare':m.prepare,'reconcile':m.reconcile,'rollback':m.rollback,'audit':m.audit}[a.command]();print(json.dumps(out,sort_keys=True));return 0
+        out={'validate-artifacts':m.validate,'prepare':m.prepare,'reconcile':m.reconcile,'rollback':m.rollback,'audit':m.audit,'finalize':m.finalize}[a.command]();print(json.dumps(out,sort_keys=True));return 0
     except ManagerError as e:print(f'carry-set manager failed: {e}',file=sys.stderr);return 1
 if __name__=='__main__':raise SystemExit(main())

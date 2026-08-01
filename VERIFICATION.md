@@ -52,3 +52,11 @@ A separate fresh reconciliation prepared directly at `e444d165...` with no exist
 - No stock/live update, candidate activation, live dependency installation, service/timer mutation, restart, production canary, push, PR mutation, or remote publication was performed. Disposable dependency writes were confined to workspace-local copies; no symlink/shared dependency target was used.
 - The prior failed activation remains preserved separately and unchanged at `/root/.hermes/backups/carry-set/activation-20260731T220510Z`; this refresh did not execute from or mutate it.
 - Production activation and restart remain false and require separate current authorization plus independent QA and Panoramix acceptance.
+
+## Durable rollback retention remediation
+
+The remediation began from clean candidate revision `a3c80f30cdba45a420d2bab25ef509e477516688`. RED added success-retention, post-success/restart rollback, snapshot/transaction identity mismatch, repeated reconcile, exact final-acceptance authority, idempotent finalization, and interrupted authorized-cleanup-resume checks. The focused run failed `3 failed, 1 passed` because successful reconcile deleted `venv.snapshot` and the backup ref and exposed no transaction/rollback lifecycle identity.
+
+GREEN introduces schema-3 transaction binding and complete snapshot identity, retains and re-verifies the dependency snapshot and source ref on success, keeps explicit rollback available after restart, and separates cleanup into an authority-gated, resumable, idempotent `finalize` transition. The candidate tests now cover success-path retention, post-success rollback, idempotent success, failure rollback, exact identity failures, and cleanup only after the exact `Panoramix-final-acceptance:<transaction_id>` acknowledgement. This candidate stage did not read, repair, or mutate either preserved live activation directory.
+
+Final remediation regression: `python3 -m pytest -q tests` passed `54 passed in 17.63s`; Python compilation and candidate worker shell syntax passed; `sha256sum -c CHECKSUMS.sha256` passed all 24 entries; and `git diff --check` passed.
