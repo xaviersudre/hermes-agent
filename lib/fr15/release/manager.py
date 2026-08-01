@@ -175,6 +175,7 @@ class ReleaseManager:
         if records[0].get("state") != "discovered":
             raise ReleaseManagerError("release journal must begin discovered")
         previous = None
+        previous_recorded_at = None
         for record in records:
             if not isinstance(record, dict) or set(record) != {
                 "sequence",
@@ -185,7 +186,13 @@ class ReleaseManager:
                 "details",
             }:
                 raise ReleaseManagerError("release journal record shape mismatch")
-            self._validate_event(record["event_id"], record["recorded_at"])
+            recorded_at = self._validate_event(
+                record["event_id"], record["recorded_at"]
+            )
+            if previous_recorded_at is not None and recorded_at <= previous_recorded_at:
+                raise ReleaseManagerError(
+                    "release journal recorded_at values must be strictly increasing"
+                )
             if (
                 record["state"] not in transitions
                 or not _is_sha256(record["input_sha256"])
@@ -307,16 +314,17 @@ class ReleaseManager:
             if evidence is None or _digest(evidence) != record["input_sha256"]:
                 raise ReleaseManagerError("release journal input digest mismatch")
             previous = record["state"]
+            previous_recorded_at = recorded_at
         return state
 
     @staticmethod
-    def _validate_event(event_id: str, recorded_at: str) -> None:
+    def _validate_event(event_id: str, recorded_at: str) -> datetime:
         if not isinstance(event_id, str) or not EVENT_ID.fullmatch(event_id):
             raise ReleaseManagerError("event identity is invalid or placeholder")
         if not isinstance(recorded_at, str) or not UTC.fullmatch(recorded_at):
             raise ReleaseManagerError("recorded_at must be explicit UTC")
         try:
-            datetime.strptime(recorded_at, "%Y-%m-%dT%H:%M:%SZ")
+            return datetime.strptime(recorded_at, "%Y-%m-%dT%H:%M:%SZ")
         except ValueError:
             raise ReleaseManagerError("recorded_at must be explicit UTC")
 
@@ -337,7 +345,7 @@ class ReleaseManager:
         event_id: str,
         recorded_at: str,
     ) -> Dict[str, Any]:
-        self._validate_event(event_id, recorded_at)
+        recorded_at_value = self._validate_event(event_id, recorded_at)
         state = self._load()
         input_sha256 = _digest(evidence)
         for existing in state["records"]:
@@ -352,6 +360,13 @@ class ReleaseManager:
             ):
                 return state
             raise ReleaseManagerError("event replay mismatch")
+        predecessor_recorded_at = datetime.strptime(
+            state["records"][-1]["recorded_at"], "%Y-%m-%dT%H:%M:%SZ"
+        )
+        if recorded_at_value <= predecessor_recorded_at:
+            raise ReleaseManagerError(
+                "transition recorded_at must be strictly later than its predecessor"
+            )
         if state["current_state"] != expected:
             raise ReleaseManagerError(
                 "transition requires expected %s state; found %s"

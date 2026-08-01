@@ -249,6 +249,27 @@ def active_response(authority: dict) -> dict:
     }
 
 
+def failure_evidence() -> dict:
+    return {
+        "schema_version": 1,
+        "candidate_commit": CANDIDATE_COMMIT,
+        "failed_operation": "local_qualification_recheck",
+        "reason": "fixture failure",
+        "rollback_required": False,
+    }
+
+
+def rollback_evidence() -> dict:
+    return {
+        "schema_version": 1,
+        "candidate_commit": CANDIDATE_COMMIT,
+        "restored_commit": CANDIDATE_COMMIT,
+        "rollback_handle_sha256": None,
+        "verification_sha256": "d" * 64,
+        "status": "verified",
+    }
+
+
 def test_remote_and_activation_entry_points_refuse_without_separate_exact_authority(tmp_path: Path):
     manager = ready_manager(tmp_path)
     before = (tmp_path / "state.json").read_bytes()
@@ -348,6 +369,13 @@ def test_cli_executes_local_pipeline_and_remote_command_defaults_to_refusal(tmp_
 
     def invoke(command: str, payload: dict | None = None) -> subprocess.CompletedProcess:
         input_path = tmp_path / f"{command}.json"
+        recorded_at = {
+            "discover": "2026-08-01T00:20:00Z",
+            "assemble": "2026-08-01T00:21:00Z",
+            "qualify": "2026-08-01T00:22:00Z",
+            "candidate-ready": "2026-08-01T00:23:00Z",
+            "remote-promote": "2026-08-01T00:24:00Z",
+        }[command]
         args = [
             sys.executable,
             str(cli),
@@ -357,7 +385,7 @@ def test_cli_executes_local_pipeline_and_remote_command_defaults_to_refusal(tmp_
             "--event-id",
             event(command),
             "--recorded-at",
-            "2026-08-01T00:20:00Z",
+            recorded_at,
         ]
         if payload is not None:
             input_path.write_text(json.dumps(payload))
@@ -675,3 +703,217 @@ def test_recomputed_unkeyed_digests_cannot_make_failed_receipt_successful(tmp_pa
             event_id=event("tampered"),
             recorded_at="2026-08-01T00:15:00Z",
         )
+
+
+@pytest.mark.parametrize(
+    "recorded_at",
+    ["2026-08-01T00:09:00Z", "2026-08-01T00:10:00Z"],
+    ids=["backdated", "equal"],
+)
+def test_ordinary_transition_time_must_be_strictly_later_than_predecessor(
+    tmp_path: Path, recorded_at: str
+):
+    manager = discovered_manager(tmp_path)
+    before = manager.state_path.read_bytes()
+
+    with pytest.raises(ReleaseManagerError, match="strictly later"):
+        manager.assemble(
+            assembled_evidence(),
+            event_id=event("bad-time-assemble"),
+            recorded_at=recorded_at,
+        )
+
+    assert manager.state_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "recorded_at,authority_utc",
+    [
+        ("2026-08-01T00:01:00Z", "20260801T000100Z"),
+        ("2026-08-01T00:13:00Z", "20260801T001300Z"),
+    ],
+    ids=["backdated", "equal"],
+)
+def test_remote_authority_cannot_pair_with_non_increasing_record_time(
+    tmp_path: Path, recorded_at: str, authority_utc: str
+):
+    manager = ready_manager(tmp_path)
+    authority = remote_authority()
+    authority["authority_id"] = (
+        f"xavier-fr15-remote-promotion-{authority_utc}-0123456789abcdef"
+    )
+    manager.trusted_remote_authority_sha256 = sha256(authority)
+    before = manager.state_path.read_bytes()
+
+    with pytest.raises(ReleaseManagerError, match="strictly later"):
+        manager.record_remote_promotion(
+            remote_response(authority),
+            authority=authority,
+            authority_token=authority_token("remote"),
+            event_id=event("bad-time-promote"),
+            recorded_at=recorded_at,
+        )
+
+    assert manager.state_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "recorded_at,authority_utc",
+    [
+        ("2026-08-01T00:01:00Z", "20260801T000100Z"),
+        ("2026-08-01T00:14:00Z", "20260801T001400Z"),
+    ],
+    ids=["backdated", "equal"],
+)
+def test_activation_authority_cannot_pair_with_non_increasing_readiness_time(
+    tmp_path: Path, recorded_at: str, authority_utc: str
+):
+    manager = ready_manager(tmp_path)
+    remote = remote_authority()
+    manager.record_remote_promotion(
+        remote_response(remote),
+        authority=remote,
+        authority_token=authority_token("remote"),
+        event_id=event("promote"),
+        recorded_at="2026-08-01T00:14:00Z",
+    )
+    authority = activation_authority()
+    authority["authority_id"] = (
+        f"xavier-fr15-{authority_utc}-0123456789abcdef"
+    )
+    manager.trusted_activation_authority_sha256 = sha256(authority)
+    before = manager.state_path.read_bytes()
+
+    with pytest.raises(ReleaseManagerError, match="strictly later"):
+        manager.mark_activation_ready(
+            authority,
+            authority_token=authority_token("activation"),
+            event_id=event("bad-time-activation-ready"),
+            recorded_at=recorded_at,
+        )
+
+    assert manager.state_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "recorded_at",
+    ["2026-08-01T00:14:00Z", "2026-08-01T00:15:00Z"],
+    ids=["backdated", "equal"],
+)
+def test_active_time_must_be_strictly_later_than_activation_ready(
+    tmp_path: Path, recorded_at: str
+):
+    manager = ready_manager(tmp_path)
+    remote = remote_authority()
+    manager.record_remote_promotion(
+        remote_response(remote),
+        authority=remote,
+        authority_token=authority_token("remote"),
+        event_id=event("promote"),
+        recorded_at="2026-08-01T00:14:00Z",
+    )
+    authority = activation_authority()
+    manager.mark_activation_ready(
+        authority,
+        authority_token=authority_token("activation"),
+        event_id=event("activation-ready"),
+        recorded_at="2026-08-01T00:15:00Z",
+    )
+    before = manager.state_path.read_bytes()
+
+    with pytest.raises(ReleaseManagerError, match="strictly later"):
+        manager.record_active(
+            active_response(authority),
+            authority=authority,
+            authority_token=authority_token("activation"),
+            event_id=event("bad-time-active"),
+            recorded_at=recorded_at,
+        )
+
+    assert manager.state_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "recorded_at",
+    ["2026-08-01T00:12:00Z", "2026-08-01T00:13:00Z"],
+    ids=["backdated", "equal"],
+)
+def test_failure_time_must_be_strictly_later_than_predecessor(
+    tmp_path: Path, recorded_at: str
+):
+    manager = ready_manager(tmp_path)
+    before = manager.state_path.read_bytes()
+
+    with pytest.raises(ReleaseManagerError, match="strictly later"):
+        manager.record_failure(
+            failure_evidence(),
+            event_id=event("bad-time-failure"),
+            recorded_at=recorded_at,
+        )
+
+    assert manager.state_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "recorded_at",
+    ["2026-08-01T00:16:00Z", "2026-08-01T00:17:00Z"],
+    ids=["backdated", "equal"],
+)
+def test_rollback_time_must_be_strictly_later_than_predecessor(
+    tmp_path: Path, recorded_at: str
+):
+    manager = ready_manager(tmp_path)
+    manager.record_failure(
+        failure_evidence(),
+        event_id=event("failure"),
+        recorded_at="2026-08-01T00:17:00Z",
+    )
+    before = manager.state_path.read_bytes()
+
+    with pytest.raises(ReleaseManagerError, match="strictly later"):
+        manager.record_rolled_back(
+            rollback_evidence(),
+            event_id=event("bad-time-rollback"),
+            recorded_at=recorded_at,
+        )
+
+    assert manager.state_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "tampered_time",
+    ["2026-08-01T00:09:00Z", "2026-08-01T00:10:00Z"],
+    ids=["backward", "equal"],
+)
+def test_load_rejects_persisted_non_increasing_journal_times(
+    tmp_path: Path, tampered_time: str
+):
+    manager = discovered_manager(tmp_path)
+    manager.assemble(
+        assembled_evidence(),
+        event_id=event("assemble"),
+        recorded_at="2026-08-01T00:11:00Z",
+    )
+    state = json.loads(manager.state_path.read_text())
+    state["records"][1]["recorded_at"] = tampered_time
+    manager.state_path.write_text(json.dumps(state))
+
+    with pytest.raises(ReleaseManagerError, match="strictly increasing"):
+        manager._load()
+
+
+def test_exact_transition_replay_remains_idempotent(tmp_path: Path):
+    manager = discovered_manager(tmp_path)
+    first = manager.assemble(
+        assembled_evidence(),
+        event_id=event("assemble"),
+        recorded_at="2026-08-01T00:11:00Z",
+    )
+
+    replay = manager.assemble(
+        assembled_evidence(),
+        event_id=event("assemble"),
+        recorded_at="2026-08-01T00:11:00Z",
+    )
+
+    assert replay == first
