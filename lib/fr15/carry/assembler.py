@@ -485,6 +485,22 @@ class CarryAssembler:
                 raise AssemblyError("candidate commit accounting mismatch")
             parent = commit
 
+    def _validate_existing_incorporated(self, carries: list[dict[str, Any]]) -> None:
+        state = self._transaction_state()
+        try:
+            for item in carries:
+                if item["outcome"] != "incorporated":
+                    continue
+                name = item["name"]
+                if self._probe(self.members[name]) != "incorporated":
+                    raise AssemblyError(f"candidate incorporated probe mismatch: {name}")
+        except BaseException as exc:
+            try:
+                self._restore_transaction_state(state)
+            except BaseException as restore_exc:
+                raise AssemblyError(f"checkout rollback failed: {restore_exc}") from exc
+            raise
+
     def _existing(self, validated: dict[str, Any]) -> dict[str, Any] | None:
         if not self.output_dir.exists():
             return None
@@ -568,6 +584,7 @@ class CarryAssembler:
         self._ensure_clean()
         if git_output(self.repo, "rev-parse", "HEAD") != manifest["candidate_head"]:
             raise AssemblyError("candidate checkout identity mismatch")
+        self._validate_existing_incorporated(carries)
         handle = manifest["rollback_handle"]
         expected_ref = f"refs/fr15-carry-rollback/{transaction}"
         if handle != {"kind": "git-ref", "ref": expected_ref, "commit": manifest["initial_head"]}:

@@ -389,6 +389,77 @@ def test_rejects_resealed_candidate_with_extra_unaccounted_commit(tmp_path):
     assert "candidate commit accounting mismatch" in result.stderr
 
 
+def test_rejects_resealed_candidate_omitting_carry_as_incorporated(tmp_path):
+    fx = Fixture(tmp_path)
+    original = json.loads(fx.assemble().stdout)
+    first_commit = original["carries"][0]["commit"]
+    git(fx.target, "reset", "--hard", first_commit)
+    forged = json.loads(json.dumps(original))
+    forged["candidate_head"] = first_commit
+    forged["carries"][1].update(classification="incorporated", outcome="incorporated", commit=None)
+    os.chmod(fx.output, 0o755)
+    for path in fx.output.iterdir():
+        os.chmod(path, 0o644)
+    manifest = fx.output / "candidate-manifest.json"
+    checksum = fx.output / "candidate-manifest.json.sha256"
+    manifest.write_text(json.dumps(forged, indent=2, sort_keys=True) + "\n")
+    checksum.write_text(sha256(manifest) + "\n")
+    os.chmod(manifest, 0o444)
+    os.chmod(checksum, 0o444)
+    os.chmod(fx.output, 0o555)
+
+    result = fx.assemble(check=False)
+
+    assert result.returncode == 1
+    assert "candidate incorporated probe mismatch: carry-2" in result.stderr
+
+
+def test_existing_candidate_probe_mutation_is_fully_rolled_back(tmp_path):
+    fx = Fixture(tmp_path, count=1)
+    git(fx.target, "apply", str(fx.artifacts / "carry-1.patch"))
+    git(fx.target, "add", "-A")
+    git(fx.target, "commit", "-qm", "upstream incorporates carry")
+    fx.base = git(fx.target, "rev-parse", "HEAD").stdout.strip()
+    probe = fx.artifacts / "carry-1-probe.py"
+    probe.write_text(
+        "import os, subprocess\n"
+        "from pathlib import Path\n"
+        "if os.environ.get('FR15_TEST_MUTATE'):\n"
+        " subprocess.run(['git','update-ref','refs/heads/probe-residue','HEAD'], check=True)\n"
+        " subprocess.run(['git','config','fr15.probe-residue','true'], check=True)\n"
+        " Path('app/carry-1.txt').write_text('mutated\\n')\n"
+        " Path('probe-status-residue').write_text('x')\n"
+        " subprocess.run(['git','add','-A'], check=True)\n"
+        "raise SystemExit(0)\n"
+    )
+    fx.update_member("carry-1", lambda member: member.update(probe_sha256=sha256(probe)))
+    original = json.loads(fx.assemble().stdout)
+    assert original["carries"][0]["classification"] == "incorporated"
+    config_path = Path(git(fx.target, "rev-parse", "--git-path", "config").stdout.strip())
+    if not config_path.is_absolute():
+        config_path = fx.target / config_path
+    before = {
+        "head": git(fx.target, "rev-parse", "HEAD").stdout,
+        "symbolic_head": git(fx.target, "symbolic-ref", "-q", "HEAD").stdout,
+        "status": git(fx.target, "status", "--porcelain=v1", "--untracked-files=all").stdout,
+        "refs": git(fx.target, "for-each-ref", "--format=%(refname)%00%(objectname)").stdout,
+        "config": config_path.read_bytes(),
+    }
+
+    result = fx.assemble(check=False, env={"FR15_TEST_MUTATE": "1"})
+
+    after = {
+        "head": git(fx.target, "rev-parse", "HEAD").stdout,
+        "symbolic_head": git(fx.target, "symbolic-ref", "-q", "HEAD").stdout,
+        "status": git(fx.target, "status", "--porcelain=v1", "--untracked-files=all").stdout,
+        "refs": git(fx.target, "for-each-ref", "--format=%(refname)%00%(objectname)").stdout,
+        "config": config_path.read_bytes(),
+    }
+    assert result.returncode == 1
+    assert "incorporation probe mutated checkout state: carry-1" in result.stderr
+    assert after == before
+
+
 def test_probe_ref_mutation_is_detected_and_fully_rolled_back(tmp_path):
     fx = Fixture(tmp_path)
     config_path = Path(git(fx.target, "rev-parse", "--git-path", "config").stdout.strip())
