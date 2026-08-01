@@ -153,9 +153,14 @@ class CarryAssembler:
             raise AssemblyError(f"{label} is not a git checkout")
 
     def _ensure_clean(self) -> None:
-        status = git_output(self.repo, "status", "--porcelain=v1", "--untracked-files=all")
-        if status:
-            raise AssemblyError(f"checkout is dirty: {status.splitlines()[0]}")
+        status = git_output(self.repo, "status", "--porcelain=v1", "--ignored", "--untracked-files=all")
+        lines = status.splitlines()
+        dirty = next((line for line in lines if not line.startswith("!! ")), None)
+        if dirty:
+            raise AssemblyError(f"checkout is dirty: {dirty}")
+        ignored = next((line for line in lines if line.startswith("!! ")), None)
+        if ignored:
+            raise AssemblyError(f"checkout contains ignored content: {ignored}")
         if git_output(self.repo, "ls-files", "-u"):
             raise AssemblyError("checkout contains unmerged index entries")
         for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"):
@@ -330,7 +335,7 @@ class CarryAssembler:
         config_sha = sha256(config) if config.is_file() else "missing"
         return (
             git_output(self.repo, "rev-parse", "HEAD"),
-            git_output(self.repo, "status", "--porcelain=v1", "--untracked-files=all"),
+            git_output(self.repo, "status", "--porcelain=v1", "--ignored", "--untracked-files=all"),
             git_output(self.repo, "for-each-ref", "--format=%(refname)%00%(objectname)"),
             config_sha,
         )
@@ -384,7 +389,7 @@ class CarryAssembler:
         else:
             git(self.repo, "symbolic-ref", "HEAD", state["head_symbolic"])
         git(self.repo, "reset", "--hard", state["head"])
-        git(self.repo, "clean", "-fd")
+        git(self.repo, "clean", "-fdx")
 
         restored = self._transaction_state()
         for key in ("head", "head_symbolic", "refs", "config_bytes", "config_mode"):

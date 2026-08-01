@@ -25,7 +25,7 @@ All paths are resolved and recorded. `--source-repo` must already contain every 
 
 Before creating a rollback ref or changing the checkout, the adapter requires:
 
-- a clean Git checkout and a separate local source-object repository;
+- a clean Git checkout containing no tracked, untracked, or ignored worktree residue, and a separate local source-object repository;
 - the exact caller-pinned set SHA-256;
 - schema-2 set/member shapes with no missing or extra fields;
 - unique registry identities and an order containing every registry member exactly once;
@@ -37,7 +37,7 @@ Before creating a rollback ref or changing the checkout, the adapter requires:
 - checkout ancestry from the selected immutable upstream;
 - no unknown, duplicate, reversed, or partial local commit prefix.
 
-Probe commands must invoke the selected Python, reference the exact checksummed `probe_file` once, and cannot use inline code. They run with the selected checkout as `cwd`, `PYTHONPATH` forced to that checkout, user site disabled, and bytecode writes disabled. Exit 0 is `incorporated`; exit 1 is `absent`; every other exit is `ambiguous` and aborts. HEAD, status, refs, and local Git configuration are compared before and after every probe and verification command; mutation aborts and rolls the candidate checkout back. An absent patch must pass `git apply --check`; otherwise it is a conflict and aborts. Verification commands run after each carry, followed by combined verification.
+Probe commands must invoke the selected Python, reference the exact checksummed `probe_file` once, and cannot use inline code. They run with the selected checkout as `cwd`, `PYTHONPATH` forced to that checkout, user site disabled, and bytecode writes disabled. Exit 0 is `incorporated`; exit 1 is `absent`; every other exit is `ambiguous` and aborts. HEAD, tracked/untracked/ignored status, refs, and local Git configuration are compared before and after every probe and verification command; mutation aborts and rolls the candidate checkout back, including removal of newly created ignored residue. An absent patch must pass `git apply --check`; otherwise it is a conflict and aborts. Verification commands run after each carry, followed by combined verification.
 
 ## Candidate manifest
 
@@ -74,6 +74,6 @@ git reset --hard <rollback_handle.commit>
 
 That command is an operator action and is not run automatically after a successful assembly.
 
-If ambiguity, conflict, verification failure, interruption, manifest-write failure, or any other exception occurs after the ref is created, the adapter restores the exact pre-transaction HEAD attachment, commit, refs, local Git configuration bytes/mode, index, and worktree, and removes any partial candidate output it created. This also removes refs or configuration residue created by a command whose mutation was detected. Input dirtiness, invalid ancestry, tampering, partial artifacts, and unknown history are rejected before mutation. Untracked input is rejected up front, so rollback never silently deletes pre-existing user files.
+If ambiguity, conflict, verification failure, interruption, manifest-write failure, or any other exception occurs after the ref is created, the adapter restores the exact pre-transaction HEAD attachment, commit, refs, local Git configuration bytes/mode, index, and tracked/untracked/ignored worktree, and removes any partial candidate output it created. This also removes refs, configuration changes, or ignored residue created by a command whose mutation was detected. Input dirtiness (including any pre-existing ignored content), invalid ancestry, tampering, partial artifacts, and unknown history are rejected before mutation. Untracked and ignored input are rejected up front, so rollback never silently deletes pre-existing user files.
 
 The rollback handle covers only the disposable Git candidate checkout. It is not a production rollback, deployment authorization, activation record, dependency snapshot, or permission to mutate protected Hermes source.

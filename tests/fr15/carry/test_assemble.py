@@ -317,6 +317,52 @@ def test_probe_checkout_mutation_is_detected_and_rolled_back(tmp_path):
     assert git(fx.target, "status", "--porcelain=v1", "--untracked-files=all").stdout == ""
 
 
+def test_probe_ignored_checkout_mutation_is_detected_and_rolled_back(tmp_path):
+    fx = Fixture(tmp_path)
+    (fx.target / ".gitignore").write_text("ignored-probe-residue\n")
+    git(fx.target, "add", ".gitignore")
+    git(fx.target, "commit", "-qm", "ignore probe residue")
+    fx.base = git(fx.target, "rev-parse", "HEAD").stdout.strip()
+    probe = fx.artifacts / "carry-1-probe.py"
+    probe.write_text(
+        "from pathlib import Path\n"
+        "Path('ignored-probe-residue').write_text('mutated\\n')\n"
+        "raise SystemExit(1)\n"
+    )
+    fx.update_member("carry-1", lambda member: member.update(probe_sha256=sha256(probe)))
+
+    result = fx.assemble(check=False)
+
+    assert result.returncode == 1
+    assert "probe mutated checkout state" in result.stderr
+    assert not (fx.target / "ignored-probe-residue").exists()
+    assert git(
+        fx.target, "status", "--porcelain=v1", "--ignored", "--untracked-files=all"
+    ).stdout == ""
+    assert git(
+        fx.target, "for-each-ref", "--format=%(refname)", "refs/fr15-carry-rollback"
+    ).stdout == ""
+
+
+def test_preexisting_ignored_content_is_rejected_before_mutation(tmp_path):
+    fx = Fixture(tmp_path)
+    (fx.target / ".gitignore").write_text("ignored-input\n")
+    git(fx.target, "add", ".gitignore")
+    git(fx.target, "commit", "-qm", "ignore local input")
+    fx.base = git(fx.target, "rev-parse", "HEAD").stdout.strip()
+    ignored = fx.target / "ignored-input"
+    ignored.write_text("preserve exactly\n")
+
+    result = fx.assemble(check=False)
+
+    assert result.returncode == 1
+    assert "checkout contains ignored content: !! ignored-input" in result.stderr
+    assert ignored.read_text() == "preserve exactly\n"
+    assert git(
+        fx.target, "for-each-ref", "--format=%(refname)", "refs/fr15-carry-rollback"
+    ).stdout == ""
+
+
 def test_rejects_in_progress_git_operation_even_when_porcelain_is_clean(tmp_path):
     fx = Fixture(tmp_path)
     git_dir = Path(git(fx.target, "rev-parse", "--git-dir").stdout.strip())
@@ -417,6 +463,7 @@ def test_rejects_resealed_candidate_omitting_carry_as_incorporated(tmp_path):
 def test_existing_candidate_probe_mutation_is_fully_rolled_back(tmp_path):
     fx = Fixture(tmp_path, count=1)
     git(fx.target, "apply", str(fx.artifacts / "carry-1.patch"))
+    (fx.target / ".gitignore").write_text("ignored-probe-residue\n")
     git(fx.target, "add", "-A")
     git(fx.target, "commit", "-qm", "upstream incorporates carry")
     fx.base = git(fx.target, "rev-parse", "HEAD").stdout.strip()
@@ -429,6 +476,7 @@ def test_existing_candidate_probe_mutation_is_fully_rolled_back(tmp_path):
         " subprocess.run(['git','config','fr15.probe-residue','true'], check=True)\n"
         " Path('app/carry-1.txt').write_text('mutated\\n')\n"
         " Path('probe-status-residue').write_text('x')\n"
+        " Path('ignored-probe-residue').write_text('ignored x')\n"
         " subprocess.run(['git','add','-A'], check=True)\n"
         "raise SystemExit(0)\n"
     )
@@ -441,7 +489,9 @@ def test_existing_candidate_probe_mutation_is_fully_rolled_back(tmp_path):
     before = {
         "head": git(fx.target, "rev-parse", "HEAD").stdout,
         "symbolic_head": git(fx.target, "symbolic-ref", "-q", "HEAD").stdout,
-        "status": git(fx.target, "status", "--porcelain=v1", "--untracked-files=all").stdout,
+        "status": git(
+            fx.target, "status", "--porcelain=v1", "--ignored", "--untracked-files=all"
+        ).stdout,
         "refs": git(fx.target, "for-each-ref", "--format=%(refname)%00%(objectname)").stdout,
         "config": config_path.read_bytes(),
     }
@@ -451,7 +501,9 @@ def test_existing_candidate_probe_mutation_is_fully_rolled_back(tmp_path):
     after = {
         "head": git(fx.target, "rev-parse", "HEAD").stdout,
         "symbolic_head": git(fx.target, "symbolic-ref", "-q", "HEAD").stdout,
-        "status": git(fx.target, "status", "--porcelain=v1", "--untracked-files=all").stdout,
+        "status": git(
+            fx.target, "status", "--porcelain=v1", "--ignored", "--untracked-files=all"
+        ).stdout,
         "refs": git(fx.target, "for-each-ref", "--format=%(refname)%00%(objectname)").stdout,
         "config": config_path.read_bytes(),
     }
