@@ -362,3 +362,53 @@ def test_rejects_existing_commit_with_only_lookalike_patch_identity(tmp_path):
     result = fx.assemble(check=False)
     assert result.returncode == 1
     assert "unexpected checkout history" in result.stderr
+
+
+def test_rejects_resealed_candidate_with_extra_unaccounted_commit(tmp_path):
+    fx = Fixture(tmp_path)
+    original = json.loads(fx.assemble().stdout)
+    os.chmod(fx.output, 0o755)
+    for path in fx.output.iterdir():
+        os.chmod(path, 0o644)
+    (fx.target / "unaccounted.txt").write_text("unaccounted\n")
+    git(fx.target, "add", "-A")
+    git(fx.target, "commit", "-qm", "unaccounted post-candidate commit")
+    forged = dict(original)
+    forged["candidate_head"] = git(fx.target, "rev-parse", "HEAD").stdout.strip()
+    manifest = fx.output / "candidate-manifest.json"
+    checksum = fx.output / "candidate-manifest.json.sha256"
+    manifest.write_text(json.dumps(forged, indent=2, sort_keys=True) + "\n")
+    checksum.write_text(sha256(manifest) + "\n")
+    os.chmod(manifest, 0o444)
+    os.chmod(checksum, 0o444)
+    os.chmod(fx.output, 0o555)
+
+    result = fx.assemble(check=False)
+
+    assert result.returncode == 1
+    assert "candidate commit accounting mismatch" in result.stderr
+
+
+def test_probe_ref_mutation_is_detected_and_fully_rolled_back(tmp_path):
+    fx = Fixture(tmp_path)
+    config_path = Path(git(fx.target, "rev-parse", "--git-path", "config").stdout.strip())
+    if not config_path.is_absolute():
+        config_path = fx.target / config_path
+    config_before = config_path.read_bytes()
+    probe = fx.artifacts / "carry-1-probe.py"
+    probe.write_text(
+        "import subprocess\n"
+        "subprocess.run(['git', 'update-ref', 'refs/heads/probe-residue', 'HEAD'], check=True)\n"
+        "subprocess.run(['git', 'config', 'fr15.probe-residue', 'true'], check=True)\n"
+        "raise SystemExit(1)\n"
+    )
+    fx.update_member("carry-1", lambda member: member.update(probe_sha256=sha256(probe)))
+
+    result = fx.assemble(check=False)
+
+    assert result.returncode == 1
+    assert "probe mutated checkout state" in result.stderr
+    assert git(
+        fx.target, "show-ref", "--verify", "--quiet", "refs/heads/probe-residue", check=False
+    ).returncode != 0
+    assert config_path.read_bytes() == config_before

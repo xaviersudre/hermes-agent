@@ -50,7 +50,7 @@ On success, `OUTPUT/candidate-manifest.json` contains:
 - `checkout_bound_probes: true` and `remote_operations: false`;
 - a deterministic transaction ID and rollback handle.
 
-`candidate-manifest.json.sha256` pins the manifest bytes. Both files are exclusively created, fsynced, chmod 0444, and enclosed by a chmod 0555 evidence directory only after all checks pass. If the output directory already exists, both files, their exact schema, their checksum and modes, every input/carry/transaction binding, the candidate HEAD, and the rollback ref must match; then the exact recorded manifest is returned unchanged. Partial, altered, writable, rebound, or stale output fails closed.
+`candidate-manifest.json.sha256` pins the manifest bytes. Both files are exclusively created, fsynced, chmod 0444, and enclosed by a chmod 0555 evidence directory only after all checks pass. If the output directory already exists, both files, their exact schema, their checksum and modes, every input/carry/transaction binding, the candidate HEAD, and the rollback ref must match. The full `upstream..candidate_head` commit sequence must also equal, in order, exactly the recorded existing and newly applied carry commits; no extra, reordered, omitted, merged, or differently parented commit is accepted. Only then is the exact recorded manifest returned unchanged. Partial, altered, writable, rebound, stale, or incompletely accounted output fails closed.
 
 ## Determinism and idempotence
 
@@ -74,6 +74,6 @@ git reset --hard <rollback_handle.commit>
 
 That command is an operator action and is not run automatically after a successful assembly.
 
-If ambiguity, conflict, verification failure, interruption, manifest-write failure, or any other exception occurs after the ref is created, the adapter hard-resets the checkout to the exact initial HEAD, removes the newly created rollback ref, and removes any partial candidate output it created. Input dirtiness, invalid ancestry, tampering, partial artifacts, and unknown history are rejected before mutation. Untracked input is rejected up front, so rollback never silently deletes pre-existing user files.
+If ambiguity, conflict, verification failure, interruption, manifest-write failure, or any other exception occurs after the ref is created, the adapter restores the exact pre-transaction HEAD attachment, commit, refs, local Git configuration bytes/mode, index, and worktree, and removes any partial candidate output it created. This also removes refs or configuration residue created by a command whose mutation was detected. Input dirtiness, invalid ancestry, tampering, partial artifacts, and unknown history are rejected before mutation. Untracked input is rejected up front, so rollback never silently deletes pre-existing user files.
 
 The rollback handle covers only the disposable Git candidate checkout. It is not a production rollback, deployment authorization, activation record, dependency snapshot, or permission to mutate protected Hermes source.

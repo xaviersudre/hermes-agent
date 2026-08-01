@@ -335,6 +335,62 @@ class CarryAssembler:
             config_sha,
         )
 
+    def _transaction_state(self) -> dict[str, Any]:
+        git_dir = Path(git_output(self.repo, "rev-parse", "--git-dir"))
+        if not git_dir.is_absolute():
+            git_dir = self.repo / git_dir
+        config_path = git_dir / "config"
+        symbolic = git(self.repo, "symbolic-ref", "-q", "HEAD", check=False)
+        refs_text = git_output(self.repo, "for-each-ref", "--format=%(refname)%00%(objectname)")
+        refs = dict(line.split("\0", 1) for line in refs_text.splitlines()) if refs_text else {}
+        return {
+            "head": git_output(self.repo, "rev-parse", "HEAD"),
+            "head_symbolic": symbolic.stdout.strip() if symbolic.returncode == 0 else None,
+            "refs": refs,
+            "config_path": config_path,
+            "config_bytes": config_path.read_bytes() if config_path.is_file() else None,
+            "config_mode": config_path.stat().st_mode & 0o777 if config_path.is_file() else None,
+        }
+
+    def _restore_transaction_state(self, state: dict[str, Any]) -> None:
+        config_path = state["config_path"]
+        config_bytes = state["config_bytes"]
+        if config_bytes is None:
+            config_path.unlink(missing_ok=True)
+        else:
+            descriptor, temporary = tempfile.mkstemp(prefix="config.fr15-restore-", dir=config_path.parent)
+            try:
+                with os.fdopen(descriptor, "wb") as stream:
+                    stream.write(config_bytes)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(temporary, state["config_mode"])
+                os.replace(temporary, config_path)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+
+        expected_refs = state["refs"]
+        current_text = git_output(self.repo, "for-each-ref", "--format=%(refname)%00%(objectname)")
+        current_refs = dict(line.split("\0", 1) for line in current_text.splitlines()) if current_text else {}
+        for ref in sorted(set(current_refs) - set(expected_refs)):
+            git(self.repo, "update-ref", "-d", ref)
+        for ref, commit in sorted(expected_refs.items()):
+            if current_refs.get(ref) != commit:
+                git(self.repo, "update-ref", ref, commit)
+
+        if state["head_symbolic"] is None:
+            git(self.repo, "update-ref", "--no-deref", "HEAD", state["head"])
+        else:
+            git(self.repo, "symbolic-ref", "HEAD", state["head_symbolic"])
+        git(self.repo, "reset", "--hard", state["head"])
+        git(self.repo, "clean", "-fd")
+
+        restored = self._transaction_state()
+        for key in ("head", "head_symbolic", "refs", "config_bytes", "config_mode"):
+            if restored[key] != state[key]:
+                raise AssemblyError(f"rollback did not restore checkout {key}")
+
     def _command_env(self) -> dict[str, str]:
         bootstrap = str(Path(__file__).resolve().parent)
         return {
@@ -394,6 +450,40 @@ class CarryAssembler:
             "set_sha256": validated["set_sha256"],
             "membership_sha256": validated["membership_sha256"],
         })).hexdigest()
+
+    def _validate_candidate_history(self, manifest: dict[str, Any], carries: list[dict[str, Any]]) -> None:
+        initial_commits: list[str] = []
+        candidate_commits: list[str] = []
+        existing_prefix = True
+        for item in carries:
+            outcome = item["outcome"]
+            if outcome == "existing_carry":
+                if not existing_prefix:
+                    raise AssemblyError("candidate commit accounting mismatch")
+                initial_commits.append(item["commit"])
+                candidate_commits.append(item["commit"])
+            else:
+                existing_prefix = False
+                if outcome == "carried":
+                    candidate_commits.append(item["commit"])
+
+        expected_initial = initial_commits[-1] if initial_commits else manifest["upstream"]
+        expected_candidate = candidate_commits[-1] if candidate_commits else manifest["upstream"]
+        actual_text = git_output(
+            self.repo, "rev-list", "--reverse", f"{manifest['upstream']}..{manifest['candidate_head']}"
+        )
+        actual_commits = actual_text.splitlines() if actual_text else []
+        if (
+            manifest["initial_head"] != expected_initial
+            or manifest["candidate_head"] != expected_candidate
+            or actual_commits != candidate_commits
+        ):
+            raise AssemblyError("candidate commit accounting mismatch")
+        parent = manifest["upstream"]
+        for commit in candidate_commits:
+            if git_output(self.repo, "rev-parse", f"{commit}^") != parent:
+                raise AssemblyError("candidate commit accounting mismatch")
+            parent = commit
 
     def _existing(self, validated: dict[str, Any]) -> dict[str, Any] | None:
         if not self.output_dir.exists():
@@ -474,6 +564,7 @@ class CarryAssembler:
                     raise AssemblyError(f"candidate carry tree mismatch: {name}")
             else:
                 raise AssemblyError(f"candidate carry classification mismatch: {name}")
+        self._validate_candidate_history(manifest, carries)
         self._ensure_clean()
         if git_output(self.repo, "rev-parse", "HEAD") != manifest["candidate_head"]:
             raise AssemblyError("candidate checkout identity mismatch")
@@ -496,16 +587,15 @@ class CarryAssembler:
         if git(self.repo, "merge-base", "--is-ancestor", upstream, initial_head, check=False).returncode:
             raise AssemblyError("checkout is not based on selected upstream ancestry")
         existing_carries = self._existing_carries(upstream)
+        transaction_state = self._transaction_state()
         transaction = self._transaction_id(initial_head=initial_head, upstream=upstream, validated=validated)
         rollback_ref = f"refs/fr15-carry-rollback/{transaction}"
         ref = git(self.repo, "rev-parse", "--verify", rollback_ref, check=False)
-        created_ref = False
         if ref.returncode == 0:
             if ref.stdout.strip() != initial_head:
                 raise AssemblyError("rollback handle collision")
         else:
             git(self.repo, "update-ref", rollback_ref, initial_head, "0" * 40)
-            created_ref = True
         carries = []
         try:
             for index, name in enumerate(self.order):
@@ -593,15 +683,18 @@ class CarryAssembler:
                 os.close(directory_fd)
             os.chmod(self.output_dir, 0o555)
             return manifest
-        except BaseException:
-            git(self.repo, "reset", "--hard", initial_head, check=False)
-            git(self.repo, "clean", "-fd", check=False)
-            if created_ref:
-                git(self.repo, "update-ref", "-d", rollback_ref, check=False)
+        except BaseException as exc:
+            rollback_error = None
+            try:
+                self._restore_transaction_state(transaction_state)
+            except BaseException as restore_exc:
+                rollback_error = restore_exc
             if self.output_dir.exists():
                 os.chmod(self.output_dir, 0o700)
                 for path in self.output_dir.iterdir():
                     os.chmod(path, 0o600)
                     path.unlink()
                 self.output_dir.rmdir()
+            if rollback_error is not None:
+                raise AssemblyError(f"checkout rollback failed: {rollback_error}") from exc
             raise
