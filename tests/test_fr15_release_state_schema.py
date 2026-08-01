@@ -155,3 +155,38 @@ def test_activation_evidence_rejects_placeholder_handles(field: str, value):
     state = valid_state("activation_authorized")
     state["activation"][field] = value
     assert errors(state)
+
+
+@pytest.mark.parametrize(
+    "authorization_id",
+    [
+        "xavier-fr15-00000000T000000Z-0123456789abcdef",
+        "xavier-fr15-20261331T235900Z-0123456789abcdef",
+        "xavier-fr15-20260731T235900Z-0000000000000000",
+    ],
+)
+def test_activation_authorization_rejects_shaped_placeholder_id(authorization_id: str):
+    state = valid_state("activation_authorized")
+    state["authority"]["xavier_activation_authorization"]["authorization_id"] = authorization_id
+    assert errors(state)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("transaction_id", "fr15-activation-" + "0" * 64),
+        ("backup_ref", "refs/hermes/fr15/rollback/" + "0" * 40),
+        ("pre_activation_source_commit", "0" * 40),
+        ("dependency_snapshot_sha256", "0" * 64),
+        ("updater_sha256", "0" * 64),
+        ("manager_sha256", "0" * 64),
+        ("timer_state_sha256", "0" * 64),
+    ],
+)
+def test_activation_evidence_rejects_shaped_placeholder_identity(field: str, value: str):
+    state = valid_state("activation_authorized")
+    if field == "transaction_id":
+        state["activation"][field] = value
+    else:
+        state["activation"]["rollback_handle"][field] = value
+    assert errors(state)

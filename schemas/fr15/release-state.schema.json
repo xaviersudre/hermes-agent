@@ -50,8 +50,8 @@
     }
   },
   "$defs": {
-    "sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "sha1": {"type": "string", "pattern": "^(?!0{40}$)[0-9a-f]{40}$"},
+    "sha256": {"type": "string", "pattern": "^(?!0{64}$)[0-9a-f]{64}$"},
     "activationAuthorization": {
       "type": "object",
       "additionalProperties": false,
@@ -59,7 +59,7 @@
       "properties": {
         "authorization_id": {
           "type": "string",
-          "pattern": "^xavier-fr15-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16,64}$"
+          "pattern": "^xavier-fr15-[1-9][0-9]{3}(?:(?:0[13578]|1[02])(?:0[1-9]|[12][0-9]|3[01])|(?:0[469]|11)(?:0[1-9]|[12][0-9]|30)|02(?:0[1-9]|1[0-9]|2[0-9]))T(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]Z-(?!0{16,64}$)[0-9a-f]{16,64}$"
         },
         "protected_target": {"const": "/usr/local/lib/hermes-agent"},
         "actions": {
@@ -74,7 +74,7 @@
     },
     "transactionId": {
       "type": "string",
-      "pattern": "^fr15-activation-[0-9a-f]{64}$"
+      "pattern": "^fr15-activation-(?!0{64}$)[0-9a-f]{64}$"
     },
     "rollbackHandle": {
       "type": "object",
@@ -86,7 +86,7 @@
       "properties": {
         "backup_ref": {
           "type": "string",
-          "pattern": "^refs/hermes/fr15/rollback/[0-9a-f]{40}$"
+          "pattern": "^refs/hermes/fr15/rollback/(?!0{40}$)[0-9a-f]{40}$"
         },
         "pre_activation_source_commit": {"$ref": "#/$defs/sha1"},
         "dependency_snapshot_sha256": {"$ref": "#/$defs/sha256"},
