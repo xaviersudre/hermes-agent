@@ -8,7 +8,7 @@
     "npm_path": "/root/.hermes/node/bin/npm",
     "npm_version": "10.9.8"
   },
-  "manager_sha256": "0c329b646ede5a5a331da3f58f0db61a570e622b36a9183c1cf429373b22ac18",
+  "manager_sha256": "4df9cb347bb43a4c9e4ac921f2fd22a2d9643a2508aac9d1873a37695b43809b",
   "patch_sha256": "609934d56aa68797ae8439c4378235901211b76fa192d1a6c173ea255e9d9735",
   "restart_executed": false,
   "schema": 3,

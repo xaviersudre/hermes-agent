@@ -34,7 +34,7 @@
     "reconciled_head": "872944b83289fb0f1081025ee9e961cbe4aab658",
     "tree_clean": true
   },
-  "integration_manifest_sha256": "6c6bed3f757c7f58335baa60c3dbc5652a86a12a38fe4086acab7e6ea002e36e",
+  "integration_manifest_sha256": "5bcf393be9636b89496c078c01f2d5e1912fc7be22a22731eefc5bb7179e5c95",
   "live_activation_performed": false,
   "managed_runtime": {
     "node_path": "/root/.hermes/node/bin/node",

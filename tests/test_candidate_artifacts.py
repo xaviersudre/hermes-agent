@@ -67,6 +67,8 @@ def test_worker_patch_is_exact_and_restart_is_after_reconcile():
  assert '/usr/bin/node' not in text;assert '/usr/bin/npm' not in text;assert 'rpm -q nodejs npm' not in text
  assert subprocess.run(['bash','-n',str(INTEGRATION/'x_update_worker.sh.candidate')],capture_output=True).returncode==0
 def test_activation_and_rollback_are_candidate_only():
- a=json.loads((ROOT/'ACTIVATION_MANIFEST.json').read_text());assert a['status']=='candidate_only';assert a['live_activation_performed'] is False;assert a['restart_performed'] is False;assert a['rollback_handle'];assert a['candidate_base']=='e444d165807f489b5c1ab8e4a612c8d09c2e67a2';assert a['current_base_evidence']['local_commit_count']==3
+ a=json.loads((ROOT/'ACTIVATION_MANIFEST.json').read_text());m=json.loads((INTEGRATION/'manifest.json').read_text());assert a['status']=='candidate_only';assert a['live_activation_performed'] is False;assert a['restart_performed'] is False;assert a['rollback_handle'];assert a['candidate_base']=='e444d165807f489b5c1ab8e4a612c8d09c2e67a2';assert a['current_base_evidence']['local_commit_count']==3
+ assert a['manager_sha256']==m['manager_sha256']==sha(ROOT/'bin/carry_set_manager.py')
+ assert a['integration_manifest_sha256']==sha(INTEGRATION/'manifest.json')
  assert a['managed_runtime']=={'node_path':'/root/.hermes/node/bin/node','node_version':'22.23.1','npm_path':'/root/.hermes/node/bin/npm','npm_version':'10.9.8'}
  assert a['current_base_evidence']['base']=='e444d165807f489b5c1ab8e4a612c8d09c2e67a2';assert a['current_base_evidence']['publish_eligible'] is True
