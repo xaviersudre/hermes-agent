@@ -1,0 +1,309 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/hermes/fr15/release-state.schema.json",
+  "title": "FR #15 release state",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "release_id",
+    "phase",
+    "immutable_baseline",
+    "live_observation",
+    "repository_topology",
+    "authority",
+    "activation",
+    "prohibited_actions"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "release_id": {"const": "fr15"},
+    "phase": {
+      "enum": ["baseline", "candidate", "stable", "activation_authorized", "active", "rolled_back"]
+    },
+    "immutable_baseline": {"$ref": "#/$defs/immutableBaseline"},
+    "live_observation": {"$ref": "#/$defs/liveObservation"},
+    "repository_topology": {"$ref": "#/$defs/repositoryTopology"},
+    "candidate": {
+      "oneOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/candidate"}
+      ]
+    },
+    "authority": {"$ref": "#/$defs/authority"},
+    "activation": {"$ref": "#/$defs/activation"},
+    "prohibited_actions": {
+      "const": [
+        "edit_protected_hermes_source",
+        "mutate_fr12_source_worktree",
+        "modify_installed_update_worker",
+        "change_systemd_units_services_or_timers",
+        "install_or_activate_candidate",
+        "deploy_or_restart",
+        "fetch_push_or_mutate_remotes",
+        "create_remote_branches_or_tags",
+        "publish_issue_or_pull_request",
+        "rewrite_observed_live_checkout",
+        "delete_or_change_rollback_evidence",
+        "treat_builder_handoff_as_qa_or_acceptance"
+      ]
+    }
+  },
+  "$defs": {
+    "sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "nullableNonEmptyString": {
+      "oneOf": [{"type": "null"}, {"type": "string", "minLength": 1}]
+    },
+    "immutableBaseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseline_commit", "baseline_tree", "source_worktree", "frozen_composition_base",
+        "composition_head", "ordered_carries", "reviewed_heads", "artifact_sha256", "managed_runtime"
+      ],
+      "properties": {
+        "baseline_commit": {"const": "8efda34753f12cde2aef28948ee9eb95808da278"},
+        "baseline_tree": {"const": "36c14e66a0f019741b5df7c7a5600e42c729821c"},
+        "source_worktree": {"const": "/root/worktrees/hermes-fr12-carry-manager"},
+        "frozen_composition_base": {"const": "e444d165807f489b5c1ab8e4a612c8d09c2e67a2"},
+        "composition_head": {"const": "872944b83289fb0f1081025ee9e961cbe4aab658"},
+        "ordered_carries": {
+          "const": [
+            "fr6-origin-notification-routing",
+            "fr7-workflow-skip-cursor-ordering",
+            "fr9-profile-runtime-isolation"
+          ]
+        },
+        "reviewed_heads": {
+          "const": {
+            "fr6": "d8da4ea335eff3e4474f64904b6a8acdd05a31ff",
+            "fr7": "d4433af5d913ec8ff779af376b072852bb5abf05",
+            "fr9": "9db4314ae0ef1e56c9f746113026c113f5b8a551"
+          }
+        },
+        "artifact_sha256": {
+          "const": {
+            "activation_manifest": "11f2ac98e4c2eba9758ed1e57ba3ec1b0a31c88ae116312c8dbd9133413aab5e",
+            "carry_set_manifest": "d24a16bb8d3b5eda0bdf61b6c69cba5d859b2bf61a65f25878a3e66822305d2b",
+            "composed_patch_series": "3553dde413c6565ddc627b7c874604adce19dbccebf6f635d22d5bb335cafa79",
+            "manager": "4df9cb347bb43a4c9e4ac921f2fd22a2d9643a2508aac9d1873a37695b43809b",
+            "worker_integration_manifest": "5bcf393be9636b89496c078c01f2d5e1912fc7be22a22731eefc5bb7179e5c95",
+            "worker_candidate": "36579b147977f3f831f9c9dd06ff6efaf0e6c5fd40d2cdb3ba8db6ffa9691b44"
+          }
+        },
+        "managed_runtime": {
+          "const": {
+            "node_path": "/root/.hermes/node/bin/node",
+            "node_version": "22.23.1",
+            "npm_path": "/root/.hermes/node/bin/npm",
+            "npm_version": "10.9.8"
+          }
+        }
+      }
+    },
+    "liveObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "branch", "ahead_of_origin_main", "behind_origin_main", "evidence_kind"],
+      "properties": {
+        "commit": {"const": "cd5e15ef9f82bb61e48692a1ac7ff4c5110c2d52"},
+        "branch": {"const": "main"},
+        "ahead_of_origin_main": {"const": 3},
+        "behind_origin_main": {"const": 17},
+        "evidence_kind": {"const": "historical_task_supplied_observation"}
+      }
+    },
+    "repositoryTopology": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["main_tracks", "origin", "fork"],
+      "properties": {
+        "main_tracks": {"const": "origin/main"},
+        "origin": {"const": "https://github.com/NousResearch/hermes-agent.git"},
+        "fork": {"const": "https://github.com/xaviersudre/hermes-agent.git"}
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "parent", "tree", "changed_paths"],
+      "properties": {
+        "commit": {"$ref": "#/$defs/sha1"},
+        "parent": {"const": "8efda34753f12cde2aef28948ee9eb95808da278"},
+        "tree": {"$ref": "#/$defs/sha1"},
+        "changed_paths": {
+          "const": [
+            "docs/fr15/release-contract.md",
+            "fixtures/fr15/baseline.json",
+            "schemas/fr15/release-state.schema.json"
+          ]
+        }
+      }
+    },
+    "authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "independent_qa", "qa_candidate_commit", "panoramix_stable_acceptance",
+        "xavier_activation_authorization", "post_activation_qa", "panoramix_final_acceptance"
+      ],
+      "properties": {
+        "independent_qa": {"enum": ["pending", "pass", "fail"]},
+        "qa_candidate_commit": {"$ref": "#/$defs/nullableNonEmptyString"},
+        "panoramix_stable_acceptance": {"type": "boolean"},
+        "xavier_activation_authorization": {"$ref": "#/$defs/nullableNonEmptyString"},
+        "post_activation_qa": {"enum": ["not_applicable", "pending", "pass", "fail"]},
+        "panoramix_final_acceptance": {"type": "boolean"}
+      }
+    },
+    "activation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "transaction_id", "rollback_handle", "rollback_available", "canaries_passed"],
+      "properties": {
+        "status": {"enum": ["not_started", "authorized", "active", "rolled_back"]},
+        "transaction_id": {"$ref": "#/$defs/nullableNonEmptyString"},
+        "rollback_handle": {"$ref": "#/$defs/nullableNonEmptyString"},
+        "rollback_available": {"type": "boolean"},
+        "canaries_passed": {"type": "boolean"}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"phase": {"const": "baseline"}}, "required": ["phase"]},
+      "then": {
+        "properties": {
+          "candidate": {"type": "null"},
+          "authority": {
+            "properties": {
+              "independent_qa": {"const": "pending"},
+              "qa_candidate_commit": {"type": "null"},
+              "panoramix_stable_acceptance": {"const": false},
+              "xavier_activation_authorization": {"type": "null"},
+              "post_activation_qa": {"const": "not_applicable"},
+              "panoramix_final_acceptance": {"const": false}
+            }
+          },
+          "activation": {
+            "properties": {
+              "status": {"const": "not_started"},
+              "transaction_id": {"type": "null"},
+              "rollback_handle": {"type": "null"},
+              "rollback_available": {"const": false},
+              "canaries_passed": {"const": false}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"phase": {"enum": ["candidate", "stable", "activation_authorized", "active", "rolled_back"]}}, "required": ["phase"]},
+      "then": {"required": ["candidate"], "properties": {"candidate": {"$ref": "#/$defs/candidate"}}}
+    },
+    {
+      "if": {"properties": {"phase": {"const": "candidate"}}, "required": ["phase"]},
+      "then": {
+        "properties": {
+          "authority": {
+            "properties": {
+              "panoramix_stable_acceptance": {"const": false},
+              "xavier_activation_authorization": {"type": "null"},
+              "post_activation_qa": {"const": "not_applicable"},
+              "panoramix_final_acceptance": {"const": false}
+            }
+          },
+          "activation": {
+            "properties": {
+              "status": {"const": "not_started"},
+              "transaction_id": {"type": "null"},
+              "rollback_handle": {"type": "null"},
+              "rollback_available": {"const": false},
+              "canaries_passed": {"const": false}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"phase": {"enum": ["stable", "activation_authorized", "active", "rolled_back"]}}, "required": ["phase"]},
+      "then": {
+        "properties": {
+          "authority": {
+            "properties": {
+              "independent_qa": {"const": "pass"},
+              "qa_candidate_commit": {"$ref": "#/$defs/sha1"},
+              "panoramix_stable_acceptance": {"const": true}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"phase": {"const": "stable"}}, "required": ["phase"]},
+      "then": {
+        "properties": {
+          "authority": {
+            "properties": {
+              "xavier_activation_authorization": {"type": "null"},
+              "post_activation_qa": {"const": "not_applicable"},
+              "panoramix_final_acceptance": {"const": false}
+            }
+          },
+          "activation": {
+            "properties": {
+              "status": {"const": "not_started"},
+              "transaction_id": {"type": "null"},
+              "rollback_handle": {"type": "null"},
+              "rollback_available": {"const": false},
+              "canaries_passed": {"const": false}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"phase": {"enum": ["activation_authorized", "active", "rolled_back"]}}, "required": ["phase"]},
+      "then": {
+        "properties": {
+          "authority": {"properties": {"xavier_activation_authorization": {"type": "string", "minLength": 1}}},
+          "activation": {
+            "properties": {
+              "transaction_id": {"type": "string", "minLength": 1},
+              "rollback_handle": {"type": "string", "minLength": 1},
+              "rollback_available": {"const": true}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"phase": {"const": "activation_authorized"}}, "required": ["phase"]},
+      "then": {
+        "properties": {
+          "activation": {"properties": {"status": {"const": "authorized"}, "canaries_passed": {"const": false}}},
+          "authority": {"properties": {"post_activation_qa": {"const": "not_applicable"}, "panoramix_final_acceptance": {"const": false}}}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"phase": {"const": "active"}}, "required": ["phase"]},
+      "then": {
+        "properties": {
+          "activation": {"properties": {"status": {"const": "active"}, "canaries_passed": {"const": true}, "rollback_available": {"const": true}}},
+          "authority": {"properties": {"post_activation_qa": {"const": "pass"}, "panoramix_final_acceptance": {"const": true}}}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"phase": {"const": "rolled_back"}}, "required": ["phase"]},
+      "then": {
+        "properties": {
+          "activation": {"properties": {"status": {"const": "rolled_back"}, "canaries_passed": {"const": false}}},
+          "authority": {"properties": {"panoramix_final_acceptance": {"const": false}}}
+        }
+      }
+    }
+  ]
+}

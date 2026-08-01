@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "release_id": "fr15",
+  "phase": "baseline",
+  "immutable_baseline": {
+    "baseline_commit": "8efda34753f12cde2aef28948ee9eb95808da278",
+    "baseline_tree": "36c14e66a0f019741b5df7c7a5600e42c729821c",
+    "source_worktree": "/root/worktrees/hermes-fr12-carry-manager",
+    "frozen_composition_base": "e444d165807f489b5c1ab8e4a612c8d09c2e67a2",
+    "composition_head": "872944b83289fb0f1081025ee9e961cbe4aab658",
+    "ordered_carries": [
+      "fr6-origin-notification-routing",
+      "fr7-workflow-skip-cursor-ordering",
+      "fr9-profile-runtime-isolation"
+    ],
+    "reviewed_heads": {
+      "fr6": "d8da4ea335eff3e4474f64904b6a8acdd05a31ff",
+      "fr7": "d4433af5d913ec8ff779af376b072852bb5abf05",
+      "fr9": "9db4314ae0ef1e56c9f746113026c113f5b8a551"
+    },
+    "artifact_sha256": {
+      "activation_manifest": "11f2ac98e4c2eba9758ed1e57ba3ec1b0a31c88ae116312c8dbd9133413aab5e",
+      "carry_set_manifest": "d24a16bb8d3b5eda0bdf61b6c69cba5d859b2bf61a65f25878a3e66822305d2b",
+      "composed_patch_series": "3553dde413c6565ddc627b7c874604adce19dbccebf6f635d22d5bb335cafa79",
+      "manager": "4df9cb347bb43a4c9e4ac921f2fd22a2d9643a2508aac9d1873a37695b43809b",
+      "worker_integration_manifest": "5bcf393be9636b89496c078c01f2d5e1912fc7be22a22731eefc5bb7179e5c95",
+      "worker_candidate": "36579b147977f3f831f9c9dd06ff6efaf0e6c5fd40d2cdb3ba8db6ffa9691b44"
+    },
+    "managed_runtime": {
+      "node_path": "/root/.hermes/node/bin/node",
+      "node_version": "22.23.1",
+      "npm_path": "/root/.hermes/node/bin/npm",
+      "npm_version": "10.9.8"
+    }
+  },
+  "live_observation": {
+    "commit": "cd5e15ef9f82bb61e48692a1ac7ff4c5110c2d52",
+    "branch": "main",
+    "ahead_of_origin_main": 3,
+    "behind_origin_main": 17,
+    "evidence_kind": "historical_task_supplied_observation"
+  },
+  "repository_topology": {
+    "main_tracks": "origin/main",
+    "origin": "https://github.com/NousResearch/hermes-agent.git",
+    "fork": "https://github.com/xaviersudre/hermes-agent.git"
+  },
+  "candidate": null,
+  "authority": {
+    "independent_qa": "pending",
+    "qa_candidate_commit": null,
+    "panoramix_stable_acceptance": false,
+    "xavier_activation_authorization": null,
+    "post_activation_qa": "not_applicable",
+    "panoramix_final_acceptance": false
+  },
+  "activation": {
+    "status": "not_started",
+    "transaction_id": null,
+    "rollback_handle": null,
+    "rollback_available": false,
+    "canaries_passed": false
+  },
+  "prohibited_actions": [
+    "edit_protected_hermes_source",
+    "mutate_fr12_source_worktree",
+    "modify_installed_update_worker",
+    "change_systemd_units_services_or_timers",
+    "install_or_activate_candidate",
+    "deploy_or_restart",
+    "fetch_push_or_mutate_remotes",
+    "create_remote_branches_or_tags",
+    "publish_issue_or_pull_request",
+    "rewrite_observed_live_checkout",
+    "delete_or_change_rollback_evidence",
+    "treat_builder_handoff_as_qa_or_acceptance"
+  ]
+}
