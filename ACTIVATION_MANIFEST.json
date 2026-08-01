@@ -1,13 +1,13 @@
 {
-  "candidate_base": "4b60979dc188655eb4fb81abf292890147ec2d4c",
+  "candidate_base": "e444d165807f489b5c1ab8e4a612c8d09c2e67a2",
   "candidate_root": "/root/worktrees/hermes-fr12-carry-manager",
   "carry_set_manifest": "artifacts/carry-set.json",
   "carry_set_manifest_sha256": "d24a16bb8d3b5eda0bdf61b6c69cba5d859b2bf61a65f25878a3e66822305d2b",
-  "composition_head": "701252620d4192439c86e50048f2d5c80b8cff87",
+  "composition_head": "872944b83289fb0f1081025ee9e961cbe4aab658",
   "composition_patch_series": "candidate/fr12-composed.patch-series",
-  "composition_patch_series_sha256": "79ab55045e58dcf61d3527bdb4569940f536808f796080c4a8da3a2a3e42146d",
+  "composition_patch_series_sha256": "3553dde413c6565ddc627b7c874604adce19dbccebf6f635d22d5bb335cafa79",
   "current_base_evidence": {
-    "base": "4b60979dc188655eb4fb81abf292890147ec2d4c",
+    "base": "e444d165807f489b5c1ab8e4a612c8d09c2e67a2",
     "carries": {
       "fr6-origin-notification-routing": "carried",
       "fr7-workflow-skip-cursor-ordering": "carried",
@@ -19,15 +19,38 @@
     "independent_qa_pending": true,
     "local_commit_count": 3,
     "publish_eligible": true,
-    "reconciled_head": "0c459ac0d03e3c56cbd2d5cf437489508f9d21ab",
+    "reconciled_head": "279dc68030a5075528916201e0ca3d3e962d2c99",
     "tree_clean": true
   },
-  "integration_manifest_sha256": "0de268f2ad0b0ff8da0800a90f1c5ac2b6fd356c0a0dc3083367ad3fe8476425",
+  "fresh_base_evidence": {
+    "base": "e444d165807f489b5c1ab8e4a612c8d09c2e67a2",
+    "carries": {
+      "fr6-origin-notification-routing": "carried",
+      "fr7-workflow-skip-cursor-ordering": "carried",
+      "fr9-profile-runtime-isolation": "carried"
+    },
+    "local_commit_count": 3,
+    "publish_eligible": true,
+    "reconciled_head": "872944b83289fb0f1081025ee9e961cbe4aab658",
+    "tree_clean": true
+  },
+  "integration_manifest_sha256": "6c6bed3f757c7f58335baa60c3dbc5652a86a12a38fe4086acab7e6ea002e36e",
   "live_activation_performed": false,
+  "managed_runtime": {
+    "node_path": "/root/.hermes/node/bin/node",
+    "node_version": "22.23.1",
+    "npm_path": "/root/.hermes/node/bin/npm",
+    "npm_version": "10.9.8"
+  },
   "manager_sha256": "0c329b646ede5a5a331da3f58f0db61a570e622b36a9183c1cf429373b22ac18",
+  "prior_failed_activation": {
+    "mutated_by_this_stage": false,
+    "path": "/root/.hermes/backups/carry-set/activation-20260731T220510Z",
+    "preserved": true
+  },
   "restart_performed": false,
   "rollback_handle": "Create one timestamped activation backup containing prior HEAD ref, complete venv reflink, updater worker, manager, artifacts, and timer state; see ROLLBACK.md. No production rollback handle exists because activation did not occur.",
-  "schema": 1,
+  "schema": 2,
   "source_contributions": {
     "fr6": {
       "base": "4a798f4bce29302c9e981c877753e083f80fe533",

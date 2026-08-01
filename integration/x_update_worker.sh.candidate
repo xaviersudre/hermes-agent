@@ -10,8 +10,10 @@ WEBUI_UPDATER="$WEBUI_BASE/bin/update-to-release"
 WEBUI_REPO="https://github.com/nesquena/hermes-webui.git"
 CUA_DRIVER="/root/.local/bin/cua-driver"
 CUA_PACKAGES="/root/.cua-driver/packages"
-NODE="/usr/bin/node"
-NPM="/usr/bin/npm"
+NODE="/root/.hermes/node/bin/node"
+NPM="/root/.hermes/node/bin/npm"
+EXPECTED_NODE_VERSION="22.23.1"
+EXPECTED_NPM_VERSION="10.9.8"
 TD="/usr/local/bin/td"
 TODOIST_PACKAGE="@doist/todoist-cli"
 LOG_DIR="$HERMES_HOME/logs"
@@ -27,7 +29,7 @@ CARRY_SET_MANIFEST_SHA256="d24a16bb8d3b5eda0bdf61b6c69cba5d859b2bf61a65f25878a3e
 CARRY_SET_TRANSACTION_DIR="$HERMES_HOME/backups/carry-set/$(date -u '+%Y%m%dT%H%M%SZ')-$$"
 export HERMES_HOME X_UPDATE_STATE_FILE="$STATE_FILE"
 export HOME="/root"
-export PATH="/root/.local/bin:/usr/local/lib/hermes-agent/venv/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="/root/.hermes/node/bin:/root/.local/bin:/usr/local/lib/hermes-agent/venv/bin:/usr/local/bin:/usr/bin:/bin"
 export XDG_RUNTIME_DIR="/run/user/0"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/0/bus"
 mkdir -p "$LOG_DIR"
@@ -48,6 +50,14 @@ cua_version() {
 }
 node_version() { "$NODE" --version 2>/dev/null | sed 's/^v//'; }
 npm_version() { "$NPM" --version 2>/dev/null | sed -n '1p'; }
+validate_managed_node() {
+    local managed_node_version managed_npm_version
+    [ -x "$NODE" ] && [ -x "$NPM" ] || return 1
+    managed_node_version="$(node_version)"
+    managed_npm_version="$(npm_version)"
+    [ "$managed_node_version" = "$EXPECTED_NODE_VERSION" ] &&
+        [ "$managed_npm_version" = "$EXPECTED_NPM_VERSION" ]
+}
 td_version() { "$TD" --version 2>/dev/null | sed -n '1p'; }
 summarize_git_range() {
     python3 "$CHANGE_SUMMARIZER" "$1" "$2" "$3" 2>> "$LOG_FILE" || true
@@ -130,6 +140,17 @@ security_count() {
     printf '%s\n' "$1" | awk 'NF && $1 !~ /^Last/ {n++} END {print n+0}'
 }
 
+if [ "${1:-}" = "--validate-managed-node" ]; then
+    if validate_managed_node; then
+        printf 'managed Node.js/npm validation passed: node=%s npm=%s\n' "$(node_version)" "$(npm_version)"
+        exit 0
+    fi
+    printf 'managed Node.js/npm validation failed: node=%s npm=%s\n' \
+        "$(node_version 2>/dev/null || printf missing)" \
+        "$(npm_version 2>/dev/null || printf missing)" >&2
+    exit 1
+fi
+
 run_started="$(iso_now)"
 boot_id="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || printf unknown)"
 state --reset \
@@ -204,25 +225,21 @@ node_after="$(node_version)"
 npm_after="$(npm_version)"
 [ -n "$node_after" ] || node_after="unknown"
 [ -n "$npm_after" ] || npm_after="unknown"
-node_result="RHEL Node.js and npm validation passed"
+node_result="Hermes-managed Node.js and npm validation passed"
 node_failed=0
-node_major="${node_after%%.*}"
 if [ ! -x "$NODE" ] || [ ! -x "$NPM" ]; then
     node_failed=1
-    node_result="System Node.js or npm executable was not found"
-elif ! rpm -q nodejs npm >/dev/null 2>&1 || ! rpm -qf "$NODE" >/dev/null 2>&1; then
+    node_result="Hermes-managed Node.js or npm executable was not found"
+elif ! validate_managed_node; then
     node_failed=1
-    node_result="Node.js/npm are not fully owned by RHEL RPM packages"
-elif ! [[ "$node_major" =~ ^[0-9]+$ ]] || [ "$node_major" -lt 20 ]; then
-    node_failed=1
-    node_result="Node.js $node_after does not satisfy Hermes requirement >=20"
+    node_result="Hermes-managed Node.js/npm version mismatch (expected Node.js $EXPECTED_NODE_VERSION and npm $EXPECTED_NPM_VERSION)"
 fi
 if [ "$node_failed" -eq 1 ]; then
     log "ERROR: $node_result (node=$node_after npm=$npm_after)"
 else
     log "$node_result (node=$node_after npm=$npm_after)"
 fi
-state phase=node_validation os_result="$os_result" os_packages_pending="$os_pending" security_advisories_pending="$security_pending" node_before_version="$node_before" node_after_version="$node_after" npm_before_version="$npm_before" npm_after_version="$npm_after" node_result="$node_result" message="Validating RPM-owned Node.js and npm"
+state phase=node_validation os_result="$os_result" os_packages_pending="$os_pending" security_advisories_pending="$security_pending" node_before_version="$node_before" node_after_version="$node_after" npm_before_version="$npm_before" npm_after_version="$npm_after" node_result="$node_result" message="Validating Hermes-managed Node.js and npm"
 
 state phase=hermes_check os_result="$os_result" os_packages_pending="$os_pending" security_advisories_pending="$security_pending" node_result="$node_result" message="Checking Hermes updates"
 
@@ -605,7 +622,7 @@ if bridge_state; then
     bridge_pid="$(pgrep -P "$gateway_pid" -f 'whatsapp-bridge/bridge[.]js' 2>/dev/null | head -n 1 || true)"
     bridge_node="$(readlink -f "/proc/$bridge_pid/exe" 2>/dev/null || true)"
     if [ "$bridge_node" = "$NODE" ]; then
-        gateway_service_line="• *Gateway/WhatsApp:* running and connected on RPM Node.js"
+        gateway_service_line="• *Gateway/WhatsApp:* running and connected on Hermes-managed Node.js"
     else
         gateway_failed=1
         gateway_service_line="• *Gateway/WhatsApp:* connected, but live Node runtime is not \`$NODE\`"
@@ -632,7 +649,7 @@ else
     status_line="*Status:* ✅ CURRENT"
     action_lines=("• ✅ None")
     final_status=success
-    final_message="OS, RHEL Node.js/npm, Todoist CLI, Hermes, Hermes WebUI, and cua-driver update checks completed successfully"
+    final_message="OS, Hermes-managed Node.js/npm, Todoist CLI, Hermes, Hermes WebUI, and cua-driver update checks completed successfully"
     final_rc=0
 fi
 state \

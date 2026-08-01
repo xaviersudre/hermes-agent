@@ -1,6 +1,6 @@
 --- a/x_update_worker.sh
 +++ b/x_update_worker.sh
-@@ -21,11 +21,10 @@
+@@ -23,11 +23,10 @@
  STATE_FILE="$HERMES_HOME/x_update-state.json"
  STATE_WRITER="$HERMES_HOME/scripts/x_update_state.py"
  CHANGE_SUMMARIZER="$HERMES_HOME/scripts/x_update_changes.py"
@@ -15,8 +15,8 @@
 +CARRY_SET_TRANSACTION_DIR="$HERMES_HOME/backups/carry-set/$(date -u '+%Y%m%dT%H%M%SZ')-$$"
  export HERMES_HOME X_UPDATE_STATE_FILE="$STATE_FILE"
  export HOME="/root"
- export PATH="/root/.local/bin:/usr/local/lib/hermes-agent/venv/bin:/usr/local/bin:/usr/bin:/bin"
-@@ -53,22 +52,26 @@
+ export PATH="/root/.hermes/node/bin:/root/.local/bin:/usr/local/lib/hermes-agent/venv/bin:/usr/local/bin:/usr/bin:/bin"
+@@ -63,22 +62,26 @@
  summarize_git_range() {
      python3 "$CHANGE_SUMMARIZER" "$1" "$2" "$3" 2>> "$LOG_FILE" || true
  }
@@ -33,12 +33,11 @@
          --upstream-ref origin/main \
 -        --manifest-sha256 "$FR6_MANIFEST_SHA256" \
 -        --expected-source-commit "$FR6_SOURCE_COMMIT"
--}
--fr6_json_status() {
--    FR6_JSON="$1" python3 -c 'import json, os
 +        --set-manifest carry-set.json \
 +        --set-sha256 "$CARRY_SET_MANIFEST_SHA256"
-+}
+ }
+-fr6_json_status() {
+-    FR6_JSON="$1" python3 -c 'import json, os
 +carry_set_json_field() {
 +    CARRY_SET_JSON="$1" python3 -c 'import json, os, sys
  try:
@@ -54,7 +53,7 @@
  }
  cua_json_field() {
      local json="$1" field="$2"
-@@ -248,26 +251,27 @@
+@@ -265,26 +268,27 @@
  if printf '%s\n' "$check_output" | grep -qi 'update available'; then
      state phase=hermes_update message="Installing Hermes update"
      log "Hermes update available; starting update"
@@ -95,7 +94,7 @@
                      # Restart/install only after the patch manager has run the pinned
                      # behavior probe, targeted test, relevant notifier/wake suite,
                      # and final upstream-vs-carry accounting.
-@@ -275,22 +279,22 @@
+@@ -292,22 +296,22 @@
                  else
                      hermes_failed=1
                      hermes_patch_status="failed"
@@ -125,7 +124,7 @@
              fi
          fi
          after="$(version_line)"
-@@ -298,23 +302,24 @@
+@@ -315,23 +319,24 @@
          hermes_changes="$(summarize_git_range /usr/local/lib/hermes-agent "$hermes_before_commit" "$hermes_after_commit")"
      fi
  elif [ "$check_rc" -eq 0 ]; then
@@ -158,7 +157,7 @@
          log "ERROR: $hermes_result"
      fi
  else
-@@ -568,7 +573,7 @@
+@@ -585,7 +590,7 @@
          "• *Before:* \`$before\`" \
          "• *After:* \`$after\`" \
          "• *Result:* $hermes_result" \
@@ -167,7 +166,7 @@
          "$hermes_changes_line" "" \
          "*HERMES WEBUI UPDATE*" \
          "• *Before:* \`$webui_before\`" \
-@@ -684,7 +689,7 @@
+@@ -701,7 +706,7 @@
      "• *Before:* \`$before\`" \
      "• *After:* \`$after\`" \
      "• *Result:* $hermes_result" \

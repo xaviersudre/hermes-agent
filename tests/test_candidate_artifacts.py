@@ -60,6 +60,13 @@ def test_worker_patch_is_exact_and_restart_is_after_reconcile():
  with tempfile.TemporaryDirectory() as td:
   p=Path(td)/'x_update_worker.sh';shutil.copy2(live,p);r=subprocess.run(['git','apply','--check',str(INTEGRATION/'x_update_worker.patch')],cwd=td,capture_output=True,text=True);assert r.returncode==0,r.stderr;subprocess.run(['git','apply',str(INTEGRATION/'x_update_worker.patch')],cwd=td,check=True);assert sha(p)==m['candidate_sha256']
  text=(INTEGRATION/'x_update_worker.sh.candidate').read_text();assert text.index('carry_set_manage prepare')<text.index('"$HERMES" update --yes --backup')<text.index('carry_set_manage reconcile')<text.index('"$HERMES" gateway install --force --start-now');assert m['set_manifest_sha256'] in text
+ assert m['managed_runtime']=={'node_path':'/root/.hermes/node/bin/node','node_version':'22.23.1','npm_path':'/root/.hermes/node/bin/npm','npm_version':'10.9.8'}
+ assert 'NODE="/root/.hermes/node/bin/node"' in text;assert 'NPM="/root/.hermes/node/bin/npm"' in text
+ assert 'EXPECTED_NODE_VERSION="22.23.1"' in text;assert 'EXPECTED_NPM_VERSION="10.9.8"' in text
+ assert 'validate_managed_node' in text;assert '--validate-managed-node' in text
+ assert '/usr/bin/node' not in text;assert '/usr/bin/npm' not in text;assert 'rpm -q nodejs npm' not in text
  assert subprocess.run(['bash','-n',str(INTEGRATION/'x_update_worker.sh.candidate')],capture_output=True).returncode==0
 def test_activation_and_rollback_are_candidate_only():
- a=json.loads((ROOT/'ACTIVATION_MANIFEST.json').read_text());assert a['status']=='candidate_only';assert a['live_activation_performed'] is False;assert a['restart_performed'] is False;assert a['rollback_handle'];assert a['candidate_base']=='4b60979dc188655eb4fb81abf292890147ec2d4c';assert a['current_base_evidence']['local_commit_count']==3
+ a=json.loads((ROOT/'ACTIVATION_MANIFEST.json').read_text());assert a['status']=='candidate_only';assert a['live_activation_performed'] is False;assert a['restart_performed'] is False;assert a['rollback_handle'];assert a['candidate_base']=='e444d165807f489b5c1ab8e4a612c8d09c2e67a2';assert a['current_base_evidence']['local_commit_count']==3
+ assert a['managed_runtime']=={'node_path':'/root/.hermes/node/bin/node','node_version':'22.23.1','npm_path':'/root/.hermes/node/bin/npm','npm_version':'10.9.8'}
+ assert a['current_base_evidence']['base']=='e444d165807f489b5c1ab8e4a612c8d09c2e67a2';assert a['current_base_evidence']['publish_eligible'] is True

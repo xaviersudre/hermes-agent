@@ -1,11 +1,17 @@
 {
-  "baseline_sha256": "107905496c5e74ee9b71348ed56b57547a4bd63dbda87bad5b2c93d0f1af817f",
+  "baseline_sha256": "62ef988b251c2c6ed635a97aa9ab1f0e83bb83aa629c932b1e685b66085421d4",
   "candidate_only": true,
-  "candidate_sha256": "367f5ca058513fc056bf5b0c2ffddb46b728074b4bc98831b8d0105a2eda87a3",
+  "candidate_sha256": "36579b147977f3f831f9c9dd06ff6efaf0e6c5fd40d2cdb3ba8db6ffa9691b44",
+  "managed_runtime": {
+    "node_path": "/root/.hermes/node/bin/node",
+    "node_version": "22.23.1",
+    "npm_path": "/root/.hermes/node/bin/npm",
+    "npm_version": "10.9.8"
+  },
   "manager_sha256": "0c329b646ede5a5a331da3f58f0db61a570e622b36a9183c1cf429373b22ac18",
-  "patch_sha256": "67226b4bc6d3bddef181adc3db6bc300c88379ec203925d9c7e8141ff47e65a4",
+  "patch_sha256": "609934d56aa68797ae8439c4378235901211b76fa192d1a6c173ea255e9d9735",
   "restart_executed": false,
-  "schema": 2,
+  "schema": 3,
   "set_manifest_sha256": "d24a16bb8d3b5eda0bdf61b6c69cba5d859b2bf61a65f25878a3e66822305d2b",
   "target": "/root/.hermes/scripts/x_update_worker.sh"
 }
