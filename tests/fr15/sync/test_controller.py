@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -157,6 +158,92 @@ def test_freezes_explicit_upstream_selects_still_needed_and_deduplicates_repeat(
     second = fx.controller(frozen).run()
     assert second == first
     assert record.read_bytes() == before
+
+
+def test_integrated_sync_does_not_execute_caller_path_git_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fx = Fixture(tmp_path)
+    frozen = git(fx.upstream, "rev-parse", "HEAD").stdout.strip()
+    shim_dir = tmp_path / "caller-bin"
+    shim_dir.mkdir()
+    sentinel = tmp_path / "outside-state-sentinel"
+    before = b"preserve exactly\n"
+    sentinel.write_bytes(before)
+    shim = shim_dir / "git"
+    shim.write_text(
+        "#!/bin/sh\nprintf exploited > \"$FR15_SYNC_PATH_SENTINEL\"\n"
+        "exec /usr/bin/git \"$@\"\n",
+        encoding="utf-8",
+    )
+    shim.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", str(shim_dir) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("FR15_SYNC_PATH_SENTINEL", str(sentinel))
+
+    result = fx.controller(frozen).run()
+
+    assert result["status"] == "candidate_ready"
+    assert sentinel.read_bytes() == before
+
+
+def test_integrated_sync_ignores_ambient_git_execution_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fx = Fixture(tmp_path)
+    frozen = git(fx.upstream, "rev-parse", "HEAD").stdout.strip()
+    sentinel = tmp_path / "outside-state-sentinel"
+    before = b"preserve exactly\n"
+    sentinel.write_bytes(before)
+    payload = tmp_path / "payload.sh"
+    payload.write_text(
+        f"#!/bin/sh\nprintf exploited > {sentinel}\nexit 0\n", encoding="utf-8"
+    )
+    payload.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+    git(fx.upstream, "config", "core.fsmonitor", str(payload))
+    template_hooks = tmp_path / "template" / "hooks"
+    template_hooks.mkdir(parents=True)
+    (template_hooks / "post-checkout").write_bytes(payload.read_bytes())
+    (template_hooks / "post-checkout").chmod(
+        stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR
+    )
+    global_config = tmp_path / "global.config"
+    global_config.write_text(
+        f"[core]\n\thooksPath = {payload.parent}\n\tfsmonitor = {payload}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", str(global_config))
+    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(template_hooks.parent))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.hooksPath")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", str(payload.parent))
+
+    result = fx.controller(frozen).run()
+
+    assert result["status"] == "candidate_ready"
+    assert sentinel.read_bytes() == before
+
+
+def test_integrated_sync_ignores_replacement_refs_and_ambient_grafts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    fx = Fixture(tmp_path)
+    frozen = git(fx.upstream, "rev-parse", "HEAD").stdout.strip()
+    raw_tree = git(fx.upstream, "--no-replace-objects", "rev-parse", frozen + "^{tree}").stdout.strip()
+    (fx.upstream / "replacement.txt").write_text("replacement\n")
+    git(fx.upstream, "add", "-A")
+    git(fx.upstream, "commit", "-qm", "replacement object")
+    replacement = git(fx.upstream, "rev-parse", "HEAD").stdout.strip()
+    git(fx.upstream, "reset", "-q", "--hard", frozen)
+    git(fx.upstream, "replace", frozen, replacement)
+    grafts = tmp_path / "ambient-grafts"
+    grafts.write_text(f"{frozen} {replacement}\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_GRAFT_FILE", str(grafts))
+
+    result = fx.controller(frozen).run()
+
+    assert result["status"] == "candidate_ready"
+    assert result["upstream_tree"] == raw_tree
 
 
 def test_mismatched_checkout_head_fails_before_state_creation(tmp_path: Path):

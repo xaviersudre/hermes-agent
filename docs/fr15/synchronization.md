@@ -8,7 +8,7 @@ Status: local candidate construction only. This controller does not fetch, push,
 
 The controller creates a no-hardlink disposable clone under `--state-dir`, removes its remote, checks out the frozen SHA detached, and calls the existing `lib.fr15.carry.CarryAssembler` API. That engine validates the pinned carry-set and member hashes, runs each checksummed incorporation probe against the disposable checkout, carries only behavior classified absent, verifies the resulting checkout, and emits its immutable candidate manifest. Probe exit 0 means incorporated; exit 1 means absent; every other exit is ambiguous and fails closed. Patch conflicts and verification failures also fail closed.
 
-No moving branch, tag, remote-tracking ref, configured remote URL, or prior successful run substitutes for the explicit upstream SHA. Git subprocesses allow only the local `file` protocol, disable ambient global/system configuration and prompts, and never invoke fetch or push.
+No moving branch, tag, remote-tracking ref, configured remote URL, or prior successful run substitutes for the explicit upstream SHA. Synchronization and carry subprocesses invoke the trusted `/usr/bin/git` executable with a fixed `/usr/bin:/bin` path and a fresh environment rather than inheriting caller state. They allow only the local `file` protocol; disable ambient global/system configuration, hooks, fsmonitor, templates, replacement refs, grafts, pagers, and prompts; and never invoke fetch or push.
 
 ## Identity, deduplication, and quarantine
 
@@ -43,4 +43,4 @@ Exit 0 emits the candidate decision as one JSON object. Exit 2 emits a refusal o
 
 ## Verification
 
-Focused tests use real disposable Git repositories and cover exact upstream freezing, checkout-bound incorporated/absent selection, deterministic candidate identity, repeat-run deduplication, conflict quarantine, ambiguous-probe quarantine, schema validation, a configured HTTPS remote that remains unused, and preservation of the supplied upstream checkout.
+Focused tests use real disposable Git repositories and cover exact upstream freezing, checkout-bound incorporated/absent selection, deterministic candidate identity, repeat-run deduplication, conflict quarantine, ambiguous-probe quarantine, schema validation, hostile caller `PATH` and Git execution configuration, replacement refs and grafts, a configured HTTPS remote that remains unused, and preservation of the supplied upstream checkout and outside-state sentinels.

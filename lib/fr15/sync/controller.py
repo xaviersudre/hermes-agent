@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from lib.fr15.carry import AssemblyError, CarryAssembler
-from lib.fr15.carry.assembler import canonical, git_process_env, sha256
+from lib.fr15.carry.assembler import canonical, git_argv, git_process_env, sha256
 
 
 SHA1 = re.compile(r"^(?!0{40}$)[0-9a-f]{40}$")
@@ -41,7 +41,7 @@ class SynchronizationError(RuntimeError):
 
 def _run_git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
-        ["git", *args],
+        git_argv(*args),
         cwd=repo,
         text=True,
         capture_output=True,
@@ -333,8 +333,7 @@ class SynchronizationController:
         checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         result = subprocess.run(
             [
-                "git",
-                "clone",
+                *git_argv("clone"),
                 "--quiet",
                 "--no-checkout",
                 "--no-hardlinks",

@@ -11,6 +11,10 @@ from pathlib import Path
 from typing import Any
 
 
+TRUSTED_GIT = "/usr/bin/git"
+TRUSTED_PATH = "/usr/bin:/bin"
+
+
 class AssemblyError(RuntimeError):
     """A fail-closed carry assembly error."""
 
@@ -44,10 +48,21 @@ def git_identity_env() -> dict[str, str]:
     return {
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "core.hooksPath",
+        "GIT_CONFIG_VALUE_0": os.devnull,
+        "GIT_CONFIG_KEY_1": "core.fsmonitor",
+        "GIT_CONFIG_VALUE_1": "false",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ALLOW_PROTOCOL": "file",
         "GIT_ASKPASS": os.devnull,
         "SSH_ASKPASS": os.devnull,
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_GRAFT_FILE": os.devnull,
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_PAGER": "cat",
+        "PAGER": "cat",
         "GIT_AUTHOR_NAME": "Hermes FR15 Carry Assembler",
         "GIT_AUTHOR_EMAIL": "fr15-carry@localhost.invalid",
         "GIT_COMMITTER_NAME": "Hermes FR15 Carry Assembler",
@@ -59,13 +74,19 @@ def git_identity_env() -> dict[str, str]:
 
 def git_process_env(**overrides: str) -> dict[str, str]:
     env = {
-        "PATH": os.environ.get("PATH", os.defpath),
+        "PATH": TRUSTED_PATH,
+        "HOME": "/nonexistent",
+        "XDG_CONFIG_HOME": "/nonexistent",
         "LC_ALL": "C",
         "LANG": "C",
         **git_identity_env(),
     }
     env.update(overrides)
     return env
+
+
+def git_argv(*args: str) -> list[str]:
+    return [TRUSTED_GIT, "--no-replace-objects", *args]
 
 
 def run(argv: list[str], cwd: Path, *, input_bytes: bytes | None = None, check: bool = True):
@@ -86,7 +107,7 @@ def run(argv: list[str], cwd: Path, *, input_bytes: bytes | None = None, check: 
 
 
 def git(repo: Path, *args: str, check: bool = True):
-    return run(["git", *args], repo, check=check)
+    return run(git_argv(*args), repo, check=check)
 
 
 def git_output(repo: Path, *args: str) -> str:
@@ -126,7 +147,7 @@ def patch_scope(text: str) -> list[str]:
 
 
 def patch_id(data: bytes, cwd: Path) -> str:
-    process = run(["git", "patch-id", "--stable"], cwd, input_bytes=data, check=False)
+    process = run(git_argv("patch-id", "--stable"), cwd, input_bytes=data, check=False)
     words = process.stdout.decode().split() if isinstance(process.stdout, bytes) else process.stdout.split()
     if process.returncode or not words:
         raise AssemblyError("patch stable identity is invalid")
@@ -310,11 +331,11 @@ class CarryAssembler:
         with tempfile.TemporaryDirectory(prefix="fr15-index-") as directory:
             index_path = Path(directory) / "index"
             env = git_process_env(GIT_INDEX_FILE=str(index_path))
-            read_tree = subprocess.run(["git", "read-tree", parent], cwd=self.repo, capture_output=True, env=env)
+            read_tree = subprocess.run(git_argv("read-tree", parent), cwd=self.repo, capture_output=True, env=env)
             if read_tree.returncode:
                 return False
             apply = subprocess.run(
-                ["git", "apply", "--cached", "--whitespace=nowarn", str(member["_patch_path"])],
+                git_argv("apply", "--cached", "--whitespace=nowarn", str(member["_patch_path"])),
                 cwd=self.repo,
                 capture_output=True,
                 env=env,
@@ -322,7 +343,7 @@ class CarryAssembler:
             if apply.returncode:
                 return False
             expected_tree = subprocess.run(
-                ["git", "write-tree"], cwd=self.repo, text=True, capture_output=True, env=env
+                git_argv("write-tree"), cwd=self.repo, text=True, capture_output=True, env=env
             )
             if expected_tree.returncode:
                 return False
@@ -427,8 +448,6 @@ class CarryAssembler:
 
     def _command_env(self, sandbox: Path) -> dict[str, str]:
         bootstrap = str(Path(__file__).resolve().parent)
-        python_dir = str(Path(self.python).resolve().parent)
-        path = os.pathsep.join(dict.fromkeys((python_dir, "/usr/local/bin", "/usr/bin", "/bin")))
         home = sandbox / "home"
         cache = sandbox / "xdg-cache"
         config = sandbox / "xdg-config"
@@ -436,7 +455,7 @@ class CarryAssembler:
         for directory in (home, cache, config, temporary):
             directory.mkdir(mode=0o700)
         return {
-            "PATH": path,
+            "PATH": TRUSTED_PATH,
             "LC_ALL": "C",
             "LANG": "C",
             "HOME": str(home),
@@ -697,7 +716,7 @@ class CarryAssembler:
                         "GIT_COMMITTER_DATE": timestamp,
                     }
                     process = subprocess.run(
-                        ["git", "commit", "-m", f"carry: {name}", "-m", f"FR12-patch-sha256: {member['patch_sha256']}"],
+                        git_argv("commit", "-m", f"carry: {name}", "-m", f"FR12-patch-sha256: {member['patch_sha256']}"),
                         cwd=self.repo,
                         text=True,
                         capture_output=True,
